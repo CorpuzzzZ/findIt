@@ -1,0 +1,785 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '../models/item_model.dart';
+import '../models/claim_model.dart';
+import '../models/notification_model.dart';
+import '../models/message_model.dart';
+import '../models/user_model.dart';
+import '../models/audit_log_model.dart';
+
+class FirestoreService {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  // Collection References
+  CollectionReference get _itemsCollection => _firestore.collection('items');
+  CollectionReference get _claimsCollection => _firestore.collection('claims');
+  CollectionReference get _notificationsCollection => _firestore.collection('notifications');
+  CollectionReference get _chatsCollection => _firestore.collection('chats');
+  CollectionReference get _usersCollection => _firestore.collection('users');
+  CollectionReference get _auditLogsCollection => _firestore.collection('audit_logs');
+
+  // ==================== ITEMS ====================
+
+  /// Stream items with optional filters
+  Stream<List<ItemModel>> streamItems({
+    ItemType? type,
+    String? category,
+    String? location,
+    ItemStatus? status,
+    bool excludeFlagged = true,
+  }) {
+    return _itemsCollection.snapshots().map((snapshot) {
+      var items = snapshot.docs.map((doc) {
+        return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+
+      // Sort in-memory by createdAt descending (avoids Firestore composite index requirements)
+      items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+      if (type != null) {
+        items = items.where((item) => item.type == type).toList();
+      }
+      if (category != null && category != 'All' && category.isNotEmpty) {
+        if (category.toLowerCase() == 'other') {
+          const standardCategories = [
+            'electronics',
+            'wallets & bags',
+            'cards & ids',
+            'keys',
+            'books & stationery',
+            'clothing',
+            'accessories',
+          ];
+          items = items.where((item) {
+            final catLower = item.category.toLowerCase();
+            return catLower == 'other' || !standardCategories.contains(catLower);
+          }).toList();
+        } else {
+          items = items.where((item) => item.category.toLowerCase() == category.toLowerCase()).toList();
+        }
+      }
+      if (status != null) {
+        items = items.where((item) => item.status == status).toList();
+      }
+      if (excludeFlagged) {
+        items = items.where((item) => !item.isFlagged && item.status != ItemStatus.flagged).toList();
+      }
+      if (location != null && location != 'All' && location.isNotEmpty) {
+        items = items.where((item) => item.location.toLowerCase().contains(location.toLowerCase())).toList();
+      }
+
+      return items;
+    });
+  }
+
+  /// Stream a user's own items (includes their private details so they can manage their post)
+  Stream<List<ItemModel>> streamUserOwnItems(String userId) {
+    return _itemsCollection
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .map((snapshot) {
+      final items = snapshot.docs.map((doc) {
+        return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+      items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return items;
+    });
+  }
+
+  /// Create a new item report
+  Future<String> createItem(ItemModel item) async {
+    final docRef = await _itemsCollection.add(item.toMap());
+    return docRef.id;
+  }
+
+  /// Update item status following the strict ordered flow:
+  /// Reported -> Possible match -> Claimed -> Verified -> Returned -> Closed
+  Future<void> updateItemStatus(String itemId, ItemStatus targetStatus, {bool enforceFlow = true}) async {
+    final doc = await _itemsCollection.doc(itemId).get();
+    if (!doc.exists || doc.data() == null) {
+      throw Exception('Item does not exist');
+    }
+
+    final currentItem = ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+
+    if (enforceFlow && !currentItem.status.canTransitionTo(targetStatus)) {
+      throw Exception(
+        'Invalid status transition from "${currentItem.status.displayName}" to "${targetStatus.displayName}". '
+        'Status flow must strictly follow: Reported -> Possible match -> Claimed -> Verified -> Returned -> Closed.',
+      );
+    }
+
+    await _itemsCollection.doc(itemId).update({
+      'status': targetStatus.toMap(),
+      'updatedAt': Timestamp.now(),
+    });
+
+    if (targetStatus == ItemStatus.returned) {
+      try {
+        await createNotification(
+          userId: currentItem.userId,
+          title: 'Item Returned & Confirmed',
+          body: 'Your item "${currentItem.title}" has been recorded as returned.',
+          type: NotificationType.handover,
+          referenceId: itemId,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Advance to next status in the flow
+  Future<ItemStatus?> advanceItemStatus(String itemId) async {
+    final doc = await _itemsCollection.doc(itemId).get();
+    if (!doc.exists || doc.data() == null) return null;
+
+    final currentItem = ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+    final next = currentItem.status.nextStatus;
+    if (next != null) {
+      await updateItemStatus(itemId, next, enforceFlow: true);
+      return next;
+    }
+    return null;
+  }
+
+  /// Get item by ID
+  Future<ItemModel?> getItemById(String itemId) async {
+    final doc = await _itemsCollection.doc(itemId).get();
+    if (doc.exists && doc.data() != null) {
+      return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+    }
+    return null;
+  }
+
+  /// Stream a single item in real-time
+  Stream<ItemModel?> streamItemById(String itemId) {
+    return _itemsCollection.doc(itemId).snapshots().map((doc) {
+      if (doc.exists && doc.data() != null) {
+        return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }
+      return null;
+    });
+  }
+
+  /// Delete / remove post (UC-04 Admin Moderation & user post deletion)
+  Future<void> deleteItem(String itemId) async {
+    await _itemsCollection.doc(itemId).delete();
+  }
+
+  /// Flag item post for moderation
+  Future<void> flagItem(String itemId, {required String reason}) async {
+    await _itemsCollection.doc(itemId).update({
+      'isFlagged': true,
+      'flagReason': reason,
+      'status': ItemStatus.flagged.toMap(),
+      'updatedAt': Timestamp.now(),
+    });
+  }
+
+  /// Unflag item post (Admin restores it)
+  Future<void> unflagItem(String itemId, {ItemStatus restoreStatus = ItemStatus.reported}) async {
+    await _itemsCollection.doc(itemId).update({
+      'isFlagged': false,
+      'flagReason': null,
+      'status': restoreStatus.toMap(),
+      'updatedAt': Timestamp.now(),
+    });
+  }
+
+  /// Stream all flagged items for Admin moderation queue
+  Stream<List<ItemModel>> streamFlaggedItems() {
+    return _itemsCollection
+        .where('isFlagged', isEqualTo: true)
+        .snapshots()
+        .map((snapshot) {
+      return snapshot.docs.map((doc) {
+        return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+    });
+  }
+
+  /// Stream all reports for Admin Reports screen (both lost and found, any status)
+  Stream<List<ItemModel>> streamAdminReports({ItemType? type, ItemStatus? status}) {
+    return _itemsCollection.snapshots().map((snapshot) {
+      var items = snapshot.docs.map((doc) {
+        return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+
+      items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+      if (type != null) {
+        items = items.where((item) => item.type == type).toList();
+      }
+      if (status != null) {
+        items = items.where((item) => item.status == status).toList();
+      }
+
+      return items;
+    });
+  }
+
+  // ==================== CLAIMS ====================
+
+  Stream<List<ClaimModel>> streamClaims({
+    String? claimantId,
+    String? finderUserId,
+    String? itemId,
+    bool? isHoldingOffice,
+    ClaimStatus? status,
+  }) {
+    return _claimsCollection.snapshots().map((snapshot) {
+      var claims = snapshot.docs.map((doc) {
+        return ClaimModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+
+      claims.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+      if (claimantId != null) {
+        claims = claims.where((c) => c.claimantId == claimantId).toList();
+      }
+      if (finderUserId != null) {
+        claims = claims.where((c) => c.finderUserId == finderUserId).toList();
+      }
+      if (itemId != null) {
+        claims = claims.where((c) => c.itemId == itemId).toList();
+      }
+      if (isHoldingOffice != null) {
+        claims = claims.where((c) => c.isHoldingOffice == isHoldingOffice).toList();
+      }
+      if (status != null) {
+        claims = claims.where((c) => c.status == status).toList();
+      }
+
+      return claims;
+    });
+  }
+
+  Stream<ClaimModel?> streamClaimById(String claimId) {
+    return _claimsCollection.doc(claimId).snapshots().map((doc) {
+      if (doc.exists && doc.data() != null) {
+        return ClaimModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }
+      return null;
+    });
+  }
+
+  Future<String> submitClaim(ClaimModel claim) async {
+    final docRef = await _claimsCollection.add(claim.toMap());
+
+    // Advance item status to Claimed if currently reported or possibleMatch
+    try {
+      final itemDoc = await _itemsCollection.doc(claim.itemId).get();
+      if (itemDoc.exists && itemDoc.data() != null) {
+        final data = itemDoc.data() as Map<String, dynamic>;
+        final currentStatus = ItemStatus.fromString(data['status'] as String?);
+        if (currentStatus == ItemStatus.reported || currentStatus == ItemStatus.possibleMatch) {
+          await _itemsCollection.doc(claim.itemId).update({
+            'status': ItemStatus.claimed.toMap(),
+            'updatedAt': Timestamp.now(),
+          });
+        }
+      }
+    } catch (_) {}
+
+    // Send notifications
+    try {
+      // 1. Notify finder
+      if (claim.finderUserId.isNotEmpty && claim.finderUserId != claim.claimantId) {
+        await createNotification(
+          userId: claim.finderUserId,
+          title: 'New Ownership Claim Submitted',
+          body: '${claim.claimantName} submitted a claim for "${claim.itemTitle}".',
+          type: NotificationType.claim,
+          referenceId: docRef.id,
+        );
+      }
+      // 2. Notify claimant
+      await createNotification(
+        userId: claim.claimantId,
+        title: 'Claim Submitted Successfully',
+        body: 'Your claim for "${claim.itemTitle}" has been submitted for review.',
+        type: NotificationType.claim,
+        referenceId: docRef.id,
+      );
+    } catch (_) {}
+
+    return docRef.id;
+  }
+
+  Future<void> updateClaimStatus(
+    String claimId,
+    ClaimStatus status, {
+    String? rejectionReason,
+    String? verifiedById,
+    String? handoverLocation,
+    DateTime? handoverDateTime,
+    String? itemId,
+  }) async {
+    final updateData = <String, dynamic>{
+      'status': status.toMap(),
+      'updatedAt': Timestamp.now(),
+    };
+    if (rejectionReason != null) {
+      updateData['rejectionReason'] = rejectionReason;
+    }
+    if (verifiedById != null) {
+      updateData['verifiedById'] = verifiedById;
+    }
+    if (handoverLocation != null) {
+      updateData['handoverLocation'] = handoverLocation;
+    }
+    if (handoverDateTime != null) {
+      updateData['handoverDateTime'] = Timestamp.fromDate(handoverDateTime);
+    }
+
+    await _claimsCollection.doc(claimId).update(updateData);
+
+    // If verified, advance related item status to Verified
+    if (status == ClaimStatus.verified && itemId != null) {
+      try {
+        await _itemsCollection.doc(itemId).update({
+          'status': ItemStatus.verified.toMap(),
+          'updatedAt': Timestamp.now(),
+        });
+      } catch (_) {}
+    }
+
+    // Send notifications on claim verification / rejection
+    try {
+      final claimDoc = await _claimsCollection.doc(claimId).get();
+      if (claimDoc.exists && claimDoc.data() != null) {
+        final c = ClaimModel.fromMap(claimDoc.data() as Map<String, dynamic>, claimDoc.id);
+        if (status == ClaimStatus.verified) {
+          await createNotification(
+            userId: c.claimantId,
+            title: 'Claim Verified!',
+            body: 'Your claim for "${c.itemTitle}" was verified! Handover location: ${handoverLocation ?? "Lost & Found Office"}.',
+            type: NotificationType.claim,
+            referenceId: claimId,
+          );
+          if (c.finderUserId.isNotEmpty && c.finderUserId != c.claimantId) {
+            await createNotification(
+              userId: c.finderUserId,
+              title: 'Claim Verified',
+              body: 'The claim for "${c.itemTitle}" has been verified. Item is ready for handover.',
+              type: NotificationType.claim,
+              referenceId: claimId,
+            );
+          }
+        } else if (status == ClaimStatus.rejected) {
+          await createNotification(
+            userId: c.claimantId,
+            title: 'Claim Rejected',
+            body: 'Your claim for "${c.itemTitle}" could not be verified${rejectionReason != null ? ": $rejectionReason" : "."}',
+            type: NotificationType.claim,
+            referenceId: claimId,
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  // ==================== NOTIFICATIONS ====================
+
+  Stream<List<NotificationModel>> streamUserNotifications(String userId) {
+    return _notificationsCollection
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs.map((doc) {
+        return NotificationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Stream<int> streamUnreadNotificationCount(String userId) {
+    return _notificationsCollection
+        .where('userId', isEqualTo: userId)
+        .where('isRead', isEqualTo: false)
+        .snapshots()
+        .map((snapshot) => snapshot.docs.length);
+  }
+
+  Future<void> markNotificationAsRead(String notificationId) async {
+    await _notificationsCollection.doc(notificationId).update({'isRead': true});
+  }
+
+  // ==================== ADMIN: USERS ====================
+
+  Stream<List<UserModel>> streamAllUsers() {
+    return _usersCollection
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map((snapshot) {
+      return snapshot.docs.map((doc) {
+        return UserModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+    });
+  }
+
+  Future<void> updateUserActiveStatus(String userId, bool isActive) async {
+    await _usersCollection.doc(userId).update({
+      'isActive': isActive,
+    });
+  }
+
+  Future<void> updateUserRole(String userId, UserRole role) async {
+    await _usersCollection.doc(userId).update({
+      'role': role.toMap(),
+    });
+  }
+
+  Future<UserModel?> getUserById(String userId) async {
+    final doc = await _usersCollection.doc(userId).get();
+    if (doc.exists && doc.data() != null) {
+      return UserModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+    }
+    return null;
+  }
+
+  Future<int> countUserItems(String userId) async {
+    final snapshot = await _itemsCollection
+        .where('userId', isEqualTo: userId)
+        .count()
+        .get();
+    return snapshot.count ?? 0;
+  }
+
+  Future<int> countUserClaims(String userId) async {
+    final snapshot = await _claimsCollection
+        .where('claimantId', isEqualTo: userId)
+        .count()
+        .get();
+    return snapshot.count ?? 0;
+  }
+
+  /// Stream items for a specific user (for admin user-detail activity view).
+  /// Strips privateDetails for privacy.
+  Stream<List<ItemModel>> streamUserItems(String userId) {
+    return _itemsCollection
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs.map((doc) {
+        final data = doc.data() as Map<String, dynamic>;
+        data.remove('privateDetails');
+        return ItemModel.fromMap(data, doc.id);
+      }).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  // ==================== CHATS & MESSAGES ====================
+
+  /// Get an existing conversation or create a new one between two participants.
+  /// Generates a deterministic canonical ID so repeat requests for the same item/users
+  /// open the exact same private conversation thread.
+  Future<ChatConversationModel> getOrCreateConversation({
+    required String currentUserId,
+    required String currentUserName,
+    required String otherUserId,
+    required String otherUserName,
+    String? itemId,
+    String? itemTitle,
+    String? itemPhoto,
+    String? claimId,
+  }) async {
+    final sortedUserIds = [currentUserId, otherUserId]..sort();
+    final canonicalId = (itemId != null && itemId.isNotEmpty)
+        ? 'item_${itemId}_${sortedUserIds[0]}_${sortedUserIds[1]}'
+        : 'chat_${sortedUserIds[0]}_${sortedUserIds[1]}';
+
+    final docRef = _chatsCollection.doc(canonicalId);
+    final doc = await docRef.get();
+
+    if (doc.exists && doc.data() != null) {
+      return ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+    }
+
+    final newConversation = ChatConversationModel(
+      id: canonicalId,
+      participantIds: [currentUserId, otherUserId],
+      participantNames: {
+        currentUserId: currentUserName,
+        otherUserId: otherUserName,
+      },
+      lastMessageText: '',
+      lastMessageTime: DateTime.now(),
+      lastMessageSenderId: '',
+      relatedItemId: itemId,
+      relatedItemTitle: itemTitle,
+      relatedItemPhoto: itemPhoto,
+      relatedClaimId: claimId,
+      isReportedForAbuse: false,
+      unreadCounts: {
+        currentUserId: 0,
+        otherUserId: 0,
+      },
+      createdAt: DateTime.now(),
+    );
+
+    await docRef.set(newConversation.toMap());
+    return newConversation;
+  }
+
+  /// Stream a single conversation by ID
+  Stream<ChatConversationModel?> streamConversationById(String chatId) {
+    return _chatsCollection.doc(chatId).snapshots().map((doc) {
+      if (doc.exists && doc.data() != null) {
+        return ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }
+      return null;
+    });
+  }
+
+  /// Stream conversations for a specific user, sorted by last message time
+  Stream<List<ChatConversationModel>> streamUserConversations(String userId) {
+    return _chatsCollection
+        .where('participantIds', arrayContains: userId)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs
+          .map((doc) => ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id))
+          .toList();
+      list.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+      return list;
+    });
+  }
+
+  /// Stream conversations reported for abuse (Admin moderation queue)
+  Stream<List<ChatConversationModel>> streamAdminReportedConversations() {
+    return _chatsCollection
+        .where('isReportedForAbuse', isEqualTo: true)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs
+          .map((doc) => ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id))
+          .toList();
+      list.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+      return list;
+    });
+  }
+
+  /// Stream messages inside a specific conversation
+  Stream<List<MessageModel>> streamMessages(String chatId) {
+    return _chatsCollection
+        .doc(chatId)
+        .collection('messages')
+        .orderBy('createdAt', descending: false)
+        .snapshots()
+        .map((snapshot) {
+      return snapshot.docs
+          .map((doc) => MessageModel.fromMap(doc.data(), doc.id))
+          .toList();
+    });
+  }
+
+  /// Send a chat message and update the parent conversation summary
+  Future<void> sendMessage({
+    required String chatId,
+    required String senderId,
+    required String senderName,
+    required String text,
+    String? attachmentUrl,
+    required String recipientId,
+  }) async {
+    final now = DateTime.now();
+    final message = MessageModel(
+      id: '',
+      chatId: chatId,
+      senderId: senderId,
+      senderName: senderName,
+      text: text,
+      attachmentUrl: attachmentUrl,
+      isRead: false,
+      createdAt: now,
+    );
+
+    final chatDocRef = _chatsCollection.doc(chatId);
+
+    // Add message to subcollection
+    await chatDocRef.collection('messages').add(message.toMap());
+
+    // Update parent conversation summary
+    final previewText = text.trim().isNotEmpty
+        ? text.trim()
+        : (attachmentUrl != null ? '📷 [Photo]' : '');
+
+    await chatDocRef.update({
+      'lastMessageText': previewText,
+      'lastMessageTime': Timestamp.fromDate(now),
+      'lastMessageSenderId': senderId,
+      'unreadCounts.$recipientId': FieldValue.increment(1),
+    });
+
+    // Send in-app notification to the recipient
+    try {
+      await createNotification(
+        userId: recipientId,
+        title: 'New message from $senderName',
+        body: previewText,
+        type: NotificationType.message,
+        referenceId: chatId,
+      );
+    } catch (_) {}
+  }
+
+  /// Mark messages as read for a given user in a conversation
+  Future<void> markMessagesAsRead(String chatId, String currentUserId) async {
+    try {
+      final chatDocRef = _chatsCollection.doc(chatId);
+
+      // Reset unread count for current user
+      await chatDocRef.update({
+        'unreadCounts.$currentUserId': 0,
+      });
+
+      // Update unread messages sent by others
+      final unreadMessages = await chatDocRef
+          .collection('messages')
+          .where('senderId', isNotEqualTo: currentUserId)
+          .where('isRead', isEqualTo: false)
+          .get();
+
+      if (unreadMessages.docs.isNotEmpty) {
+        final batch = _firestore.batch();
+        for (final doc in unreadMessages.docs) {
+          batch.update(doc.reference, {'isRead': true});
+        }
+        await batch.commit();
+      }
+    } catch (_) {
+      // Best-effort read receipt update
+    }
+  }
+
+  /// Report a chat conversation for abuse (allows Admin review)
+  Future<void> reportChatForAbuse({
+    required String chatId,
+    required String reportedByUserId,
+    required String reason,
+  }) async {
+    await _chatsCollection.doc(chatId).update({
+      'isReportedForAbuse': true,
+      'reportedByUserId': reportedByUserId,
+      'reportReason': reason,
+      'reportedAt': Timestamp.now(),
+    });
+  }
+
+  /// Stream total unread message count for a user across all active conversations
+  Stream<int> streamUnreadTotalCount(String userId) {
+    return _chatsCollection
+        .where('participantIds', arrayContains: userId)
+        .snapshots()
+        .map((snapshot) {
+      int total = 0;
+      for (final doc in snapshot.docs) {
+        final data = doc.data() as Map<String, dynamic>?;
+        if (data != null && data['unreadCounts'] is Map) {
+          final unreadMap = data['unreadCounts'] as Map;
+          final userUnread = unreadMap[userId];
+          if (userUnread is num) {
+            total += userUnread.toInt();
+          }
+        }
+      }
+      return total;
+    });
+  }
+
+  // ==================== AUDIT LOG ====================
+
+  /// Record an administrative action for accountability
+  Future<void> recordAuditLog({
+    required String adminId,
+    required String adminName,
+    required AuditAction action,
+    required String targetId,
+    required String targetName,
+    String? details,
+  }) async {
+    try {
+      final log = AuditLogModel(
+        id: '',
+        adminId: adminId,
+        adminName: adminName,
+        action: action,
+        targetId: targetId,
+        targetName: targetName,
+        details: details,
+        createdAt: DateTime.now(),
+      );
+      await _auditLogsCollection.add(log.toMap());
+    } catch (e) {
+      // Best effort audit logging, ensure it doesn't crash critical caller flows
+    }
+  }
+
+  /// Stream audit logs with optional filters and limit
+  Stream<List<AuditLogModel>> streamAuditLogs({
+    String? adminId,
+    String? targetId,
+    int? limit,
+  }) {
+    Query query = _auditLogsCollection;
+    if (adminId != null && adminId.isNotEmpty) {
+      query = query.where('adminId', isEqualTo: adminId);
+    }
+    if (targetId != null && targetId.isNotEmpty) {
+      query = query.where('targetId', isEqualTo: targetId);
+    }
+
+    return query.snapshots().map((snapshot) {
+      var logs = snapshot.docs.map((doc) {
+        return AuditLogModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      }).toList();
+
+      logs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+      if (limit != null && limit > 0 && logs.length > limit) {
+        logs = logs.take(limit).toList();
+      }
+
+      return logs;
+    });
+  }
+
+  // ==================== NOTIFICATIONS HELPER ====================
+
+  Future<void> createNotification({
+    required String userId,
+    required String title,
+    required String body,
+    NotificationType type = NotificationType.system,
+    String? referenceId,
+  }) async {
+    try {
+      final notif = NotificationModel(
+        id: '',
+        userId: userId,
+        title: title,
+        body: body,
+        type: type,
+        referenceId: referenceId,
+        isRead: false,
+        createdAt: DateTime.now(),
+      );
+      await _notificationsCollection.add(notif.toMap());
+    } catch (_) {}
+  }
+
+  Future<void> markAllNotificationsAsRead(String userId) async {
+    final snapshot = await _notificationsCollection
+        .where('userId', isEqualTo: userId)
+        .where('isRead', isEqualTo: false)
+        .get();
+    if (snapshot.docs.isEmpty) return;
+    final batch = _firestore.batch();
+    for (final doc in snapshot.docs) {
+      batch.update(doc.reference, {'isRead': true});
+    }
+    await batch.commit();
+  }
+}

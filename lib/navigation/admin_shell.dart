@@ -1,0 +1,143 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/app_navigation_provider.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../widgets/findit_app_bar.dart';
+import '../screens/admin/home_placeholder.dart';
+import '../screens/admin/admin_reports_screen.dart';
+import '../screens/admin/admin_claims_screen.dart';
+import '../screens/admin/admin_users_screen.dart';
+import '../screens/admin/admin_messages_screen.dart';
+
+class AdminShell extends StatelessWidget {
+  const AdminShell({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final navProvider = context.watch<AppNavigationProvider>();
+    final currentIndex = navProvider.adminTabIndex;
+
+    final List<Widget> pages = [
+      const AdminHomePlaceholder(),
+      const AdminReportsScreen(),
+      const AdminClaimsScreen(),
+      const AdminUsersScreen(),
+      const AdminMessagesScreen(),
+    ];
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: const FindItAppBar(
+        showBrandLogo: true,
+        showAdminAvatar: true,
+      ),
+      body: IndexedStack(
+        index: currentIndex,
+        children: pages,
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: AppColors.surfaceWhite,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.06),
+              offset: const Offset(0, -2),
+              blurRadius: 10,
+            ),
+          ],
+        ),
+        child: SafeArea(
+          child: SizedBox(
+            height: 64,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _buildNavItem(
+                  context: context,
+                  index: 0,
+                  icon: Icons.dashboard_outlined,
+                  activeIcon: Icons.dashboard_rounded,
+                  label: 'Home',
+                  isSelected: currentIndex == 0,
+                ),
+                _buildNavItem(
+                  context: context,
+                  index: 1,
+                  icon: Icons.assignment_outlined,
+                  activeIcon: Icons.assignment_rounded,
+                  label: 'Reports',
+                  isSelected: currentIndex == 1,
+                ),
+                _buildNavItem(
+                  context: context,
+                  index: 2,
+                  icon: Icons.verified_outlined,
+                  activeIcon: Icons.verified_rounded,
+                  label: 'Claims',
+                  isSelected: currentIndex == 2,
+                ),
+                _buildNavItem(
+                  context: context,
+                  index: 3,
+                  icon: Icons.people_outline_rounded,
+                  activeIcon: Icons.people_rounded,
+                  label: 'Users',
+                  isSelected: currentIndex == 3,
+                ),
+                _buildNavItem(
+                  context: context,
+                  index: 4,
+                  icon: Icons.chat_bubble_outline_rounded,
+                  activeIcon: Icons.chat_bubble_rounded,
+                  label: 'Messages',
+                  isSelected: currentIndex == 4,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavItem({
+    required BuildContext context,
+    required int index,
+    required IconData icon,
+    required IconData activeIcon,
+    required String label,
+    required bool isSelected,
+  }) {
+    final navProvider = context.read<AppNavigationProvider>();
+    final color = isSelected ? AppColors.primary : AppColors.inactiveGrey;
+
+    return InkWell(
+      onTap: () => navProvider.setAdminTabIndex(index),
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              isSelected ? activeIcon : icon,
+              color: color,
+              size: 24,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
