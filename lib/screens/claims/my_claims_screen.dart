@@ -10,6 +10,7 @@ import '../../theme/app_spacing.dart';
 import 'claim_details_screen.dart';
 import '../../widgets/app_image.dart';
 import '../../widgets/return_record_preview.dart';
+import '../../widgets/serial_badge.dart';
 
 class MyClaimsScreen extends StatefulWidget {
   const MyClaimsScreen({super.key});
@@ -292,6 +293,8 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
+                                if (claim.itemSerialNumber != null && claim.itemSerialNumber!.isNotEmpty)
+                                  SerialBadge(serialNumber: claim.itemSerialNumber, compact: true),
                                 if (claim.itemCategory.isNotEmpty)
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

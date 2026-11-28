@@ -14,6 +14,7 @@ import '../../theme/app_spacing.dart';
 import '../chat/chat_screen.dart';
 import '../items/item_details_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/serial_badge.dart';
 import '../../widgets/turnover_progress_card.dart';
 
 class ClaimDetailsScreen extends StatefulWidget {
@@ -79,6 +80,8 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
           builder: (_) => ChatScreen(
             chatId: conversation.id,
             initialConversation: conversation,
+            contextItemId: claim.itemId,
+            contextItemTitle: claim.itemTitle,
           ),
         ),
       );
@@ -1168,6 +1171,10 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                                 ),
+                                if (claim.itemSerialNumber != null && claim.itemSerialNumber!.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  SerialBadge(serialNumber: claim.itemSerialNumber, compact: true),
+                                ],
                                 if (claim.isHoldingOffice) ...[
                                   const SizedBox(height: 2),
                                   const Text(
@@ -1404,17 +1411,6 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: AppSpacing.lg),
-
-                // Message Button to connect parties directly
-                OutlinedButton.icon(
-                  onPressed: () => _handleOpenChat(claim),
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                  label: Text(isClaimant ? 'Message Finder' : 'Message Claimant'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 46),
-                  ),
-                ),
                 const SizedBox(height: AppSpacing.md),
 
                 // Review & Verification Actions
@@ -1734,12 +1730,12 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
                             ],
                           ] else if (claim.turnoverStatus == TurnoverStatus.accepted) ...[
                             Text(
-                              currentUser?.id == claim.finderUserId
-                                  ? 'Accepted by the office! Hand the item to the office and attach a photo showing the turnover.'
-                                  : 'Turnover accepted by the office — waiting for the finder to upload turnover evidence.',
+                              isAdmin
+                                  ? 'Turnover accepted. When the finder hands the item over, take or upload a proof photo of the item received at the office to complete the turnover.'
+                                  : 'Accepted by the office — hand the item to the office. The office will attach the proof photo when they receive it.',
                               style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
                             ),
-                            if (currentUser?.id == claim.finderUserId) ...[
+                            if (isAdmin) ...[
                               const SizedBox(height: AppSpacing.sm),
                               if (_turnoverEvidenceBytes != null) ...[
                                 Stack(

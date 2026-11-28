@@ -296,4 +296,33 @@ void main() {
     expect(find.text('Lock Screen Wallpaper or Passcode Pattern'), findsNothing);
     expect(find.text('Applicable for phones, tablets, or laptops'), findsNothing);
   });
+
+  testWidgets('PostItemScreen in adminFoundOnly mode shows Found-only office-held form without Lost option', (tester) async {
+    final fakeFirestore = FakeFirestoreService();
+    final fakeStorage = FakeStorageService();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>(
+            create: (_) => FakeAuthProvider(),
+          ),
+        ],
+        child: MaterialApp(
+          home: PostItemScreen(
+            initialType: ItemType.found,
+            adminFoundOnly: true,
+            firestoreService: fakeFirestore,
+            storageService: fakeStorage,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('I Lost an Item'), findsNothing);
+    expect(find.text('Deposited at Office Desk'), findsNothing);
+    expect(find.text('Held by Lost & Found Office'), findsOneWidget);
+    expect(find.text('Publish Found Item Report'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

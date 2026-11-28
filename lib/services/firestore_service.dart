@@ -31,6 +31,9 @@ class FirestoreService {
       var items = snapshot.docs.map((doc) {
         return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
       }).toList();
+      if (items.any((i) => i.isFound && (i.serialNumber?.trim().isEmpty ?? true))) {
+        backfillMissingFoundSerialNumbers();
+      }
 
       // Sort in-memory by createdAt descending (avoids Firestore composite index requirements)
       items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -184,20 +187,158 @@ class FirestoreService {
       final items = snapshot.docs.map((doc) {
         return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
       }).toList();
+      if (items.any((i) => i.isFound && (i.serialNumber?.trim().isEmpty ?? true))) {
+        backfillMissingFoundSerialNumbers();
+      }
       items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return items;
     });
   }
 
-  /// Create a new item report
+  static Future<void>? _serialBackfillInFlight;
+
+  /// Backfills sequential serial numbers for any existing Found items that were
+  /// posted before serial numbers existed, in chronological `createdAt` order.
+  /// Also propagates the assigned serial to any matching claims and matches.
+  Future<void> backfillMissingFoundSerialNumbers() {
+    if (_serialBackfillInFlight != null) return _serialBackfillInFlight!;
+    final future = _runSerialBackfill();
+    _serialBackfillInFlight = future.whenComplete(() {
+      _serialBackfillInFlight = null;
+    });
+    return _serialBackfillInFlight!;
+  }
+
+  Future<void> _runSerialBackfill() async {
+    try {
+      final snap = await _itemsCollection.where('type', isEqualTo: 'found').get();
+      final allFound = snap.docs
+          .map((d) => ItemModel.fromMap(d.data() as Map<String, dynamic>, d.id))
+          .toList();
+
+      final missing = allFound
+          .where((i) => (i.serialNumber?.trim().isEmpty ?? true))
+          .toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
+      if (missing.isEmpty) return;
+
+      // Track highest sequence already present per year to prevent collisions.
+      final maxExistingByYear = <int, int>{};
+      for (final item in allFound) {
+        final s = item.serialNumber?.trim() ?? '';
+        final match = RegExp(r'^FND-(\d{4})-(\d+)$').firstMatch(s);
+        if (match != null) {
+          final y = int.tryParse(match.group(1)!);
+          final seq = int.tryParse(match.group(2)!);
+          if (y != null && seq != null) {
+            final prev = maxExistingByYear[y] ?? 0;
+            if (seq > prev) maxExistingByYear[y] = seq;
+          }
+        }
+      }
+
+      final missingByYear = <int, List<ItemModel>>{};
+      for (final item in missing) {
+        missingByYear.putIfAbsent(item.createdAt.year, () => []).add(item);
+      }
+
+      for (final entry in missingByYear.entries) {
+        final year = entry.key;
+        final yearItems = entry.value;
+        final counterRef = _firestore.collection('counters').doc('found_serial_$year');
+
+        final startSeq = await _firestore.runTransaction<int>((tx) async {
+          final counterSnap = await tx.get(counterRef);
+          final counterLast = (counterSnap.data()?['lastSequence'] as num?)?.toInt() ?? 0;
+          final existingMax = maxExistingByYear[year] ?? 0;
+          final base = counterLast > existingMax ? counterLast : existingMax;
+          final newLast = base + yearItems.length;
+          tx.set(
+            counterRef,
+            {
+              'lastSequence': newLast,
+              'year': year,
+              'updatedAt': Timestamp.now(),
+            },
+            SetOptions(merge: true),
+          );
+          return base + 1;
+        });
+
+        for (var idx = 0; idx < yearItems.length; idx++) {
+          final item = yearItems[idx];
+          final serial = ItemModel.formatSerialNumber(year, startSeq + idx);
+          await _itemsCollection.doc(item.id).update({'serialNumber': serial});
+
+          final claimsSnap = await _claimsCollection.where('itemId', isEqualTo: item.id).get();
+          for (final cDoc in claimsSnap.docs) {
+            final cData = cDoc.data() as Map<String, dynamic>?;
+            if ((cData?['itemSerialNumber'] as String?)?.trim().isEmpty ?? true) {
+              await cDoc.reference.update({'itemSerialNumber': serial});
+            }
+          }
+
+          final matchesSnap = await _firestore
+              .collection('matches')
+              .where('foundItemId', isEqualTo: item.id)
+              .get();
+          for (final mDoc in matchesSnap.docs) {
+            final mData = mDoc.data() as Map<String, dynamic>?;
+            if ((mData?['foundItemSerialNumber'] as String?)?.trim().isEmpty ?? true) {
+              await mDoc.reference.update({'foundItemSerialNumber': serial});
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Best-effort backfill
+    }
+  }
+
+  /// Generates a unique, monotonic, never-reused serial number for Found items,
+  /// e.g. "FND-2026-0001".
+  Future<String> _generateNextFoundSerialNumber() async {
+    final year = DateTime.now().year;
+    final counterRef = _firestore.collection('counters').doc('found_serial_$year');
+    final nextSeq = await _firestore.runTransaction<int>((tx) async {
+      final snap = await tx.get(counterRef);
+      final lastSeq = (snap.data()?['lastSequence'] as num?)?.toInt() ?? 0;
+      final next = lastSeq + 1;
+      tx.set(
+        counterRef,
+        {
+          'lastSequence': next,
+          'year': year,
+          'updatedAt': Timestamp.now(),
+        },
+        SetOptions(merge: true),
+      );
+      return next;
+    });
+    return ItemModel.formatSerialNumber(year, nextSeq);
+  }
+
+  /// Create a new item report. Found items automatically receive a unique
+  /// sequential serial number; lost items never receive a serial number.
   Future<String> createItem(ItemModel item) async {
-    final docRef = await _itemsCollection.add(item.toMap());
+    final data = item.toMap();
+    if (item.isFound) {
+      data['serialNumber'] =
+          (item.serialNumber != null && item.serialNumber!.isNotEmpty)
+              ? item.serialNumber
+              : await _generateNextFoundSerialNumber();
+    } else {
+      data['serialNumber'] = null;
+    }
+    final docRef = await _itemsCollection.add(data);
     return docRef.id;
   }
 
-  /// Update an existing item report
+  /// Update an existing item report (serialNumber is system-owned and immutable).
   Future<void> updateItem(ItemModel item) async {
     final data = item.toMap();
+    data.remove('serialNumber');
     data['updatedAt'] = Timestamp.now();
     await _itemsCollection.doc(item.id).update(data);
   }
@@ -293,7 +434,11 @@ class FirestoreService {
   Stream<ItemModel?> streamItemById(String itemId) {
     return _itemsCollection.doc(itemId).snapshots().map((doc) {
       if (doc.exists && doc.data() != null) {
-        return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+        final item = ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+        if (item.isFound && (item.serialNumber?.trim().isEmpty ?? true)) {
+          backfillMissingFoundSerialNumbers();
+        }
+        return item;
       }
       return null;
     });
@@ -342,6 +487,9 @@ class FirestoreService {
       var items = snapshot.docs.map((doc) {
         return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
       }).toList();
+      if (items.any((i) => i.isFound && (i.serialNumber?.trim().isEmpty ?? true))) {
+        backfillMissingFoundSerialNumbers();
+      }
 
       items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
@@ -727,7 +875,7 @@ class FirestoreService {
           userId: claim.finderUserId,
           title: 'Turnover Request Accepted',
           body:
-              'The office accepted your turnover request for "${claim.itemTitle}". Bring the item to the office and upload your turnover evidence photo.',
+              'The office accepted your turnover request for "${claim.itemTitle}". Hand the item to the office — the office will attach the proof photo when they receive it.',
           type: NotificationType.claim,
           referenceId: claim.id,
         );
@@ -757,7 +905,7 @@ class FirestoreService {
     }
   }
 
-  /// Stages 3 & 4: Finder attaches turnover evidence photo and completes turnover.
+  /// Stages 3 & 4: Office admin attaches turnover proof photo and completes turnover.
   /// Custody passes to the office admin for all future claims on this item.
   Future<void> completeTurnoverToOffice(
     ClaimModel claim, {
@@ -781,20 +929,119 @@ class FirestoreService {
       'updatedAt': Timestamp.now(),
     });
 
+    if (claim.finderUserId.isNotEmpty) {
+      try {
+        await createNotification(
+          userId: claim.finderUserId,
+          title: 'Turnover Completed by Office',
+          body:
+              'The office received "${claim.itemTitle}", attached the proof photo, and completed the turnover.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+      } catch (_) {}
+    }
+  }
+
+  // ==================== ITEM-LEVEL OFFICE TURNOVER ====================
+
+  /// Notifies admins when a finder requests office turnover from a Found Item Report.
+  Future<void> notifyAdminsOfItemTurnoverRequest({
+    required String itemId,
+    required String itemTitle,
+    required String finderName,
+  }) async {
     try {
       final adminsSnap =
           await _usersCollection.where('role', isEqualTo: 'admin').get();
       for (final adminDoc in adminsSnap.docs) {
         await createNotification(
           userId: adminDoc.id,
-          title: 'Item Turned Over to Office',
+          title: 'Turnover Request to Office',
           body:
-              '$finderName completed the turnover of "${claim.itemTitle}" to the office with evidence. Future claims will be reviewed by the office.',
-          type: NotificationType.claim,
-          referenceId: claim.id,
+              '$finderName requested to turn over found item "$itemTitle" to the office.',
+          type: NotificationType.match,
+          referenceId: itemId,
         );
       }
     } catch (_) {}
+  }
+
+  /// Stage 2a (item post): Admin accepts the turnover request so the finder can bring the item.
+  Future<void> acceptItemTurnoverRequest(ItemModel item) async {
+    await _itemsCollection.doc(item.id).update({
+      'turnoverStatus': TurnoverStatus.accepted.toMap(),
+      'turnoverAcceptedAt': Timestamp.now(),
+      'updatedAt': Timestamp.now(),
+    });
+
+    if (item.userId.isNotEmpty) {
+      try {
+        await createNotification(
+          userId: item.userId,
+          title: 'Turnover Request Accepted',
+          body:
+              'The office accepted your turnover request for "${item.title}". Hand the item to the office — the office will attach the proof photo when they receive it.',
+          type: NotificationType.match,
+          referenceId: item.id,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Stage 2b (item post): Admin declines the turnover request; finder keeps holding the item.
+  Future<void> declineItemTurnoverRequest(ItemModel item) async {
+    await _itemsCollection.doc(item.id).update({
+      'turnoverStatus': TurnoverStatus.declined.toMap(),
+      'isHoldingOffice': false,
+      'updatedAt': Timestamp.now(),
+    });
+
+    if (item.userId.isNotEmpty) {
+      try {
+        await createNotification(
+          userId: item.userId,
+          title: 'Turnover Request Declined',
+          body:
+              'The office declined the turnover request for "${item.title}". You remain the holder of the item.',
+          type: NotificationType.match,
+          referenceId: item.id,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Stages 3 & 4 (item post): Office admin attaches turnover proof photo and completes turnover.
+  /// Automatically updates the post to show it is at the office and passes custody to admin.
+  Future<void> completeItemTurnoverToOffice(
+    ItemModel item, {
+    required String turnoverEvidencePhotoUrl,
+    required String finderName,
+  }) async {
+    if (turnoverEvidencePhotoUrl.trim().isEmpty) {
+      throw Exception('Turnover evidence photo is required to complete turnover.');
+    }
+
+    await _itemsCollection.doc(item.id).update({
+      'turnoverStatus': TurnoverStatus.completed.toMap(),
+      'turnoverEvidencePhotoUrl': turnoverEvidencePhotoUrl,
+      'turnoverCompletedAt': Timestamp.now(),
+      'isHoldingOffice': true,
+      'updatedAt': Timestamp.now(),
+    });
+
+    if (item.userId.isNotEmpty) {
+      try {
+        await createNotification(
+          userId: item.userId,
+          title: 'Turnover Completed by Office',
+          body:
+              'The office received "${item.title}", attached the proof photo, and completed the turnover.',
+          type: NotificationType.match,
+          referenceId: item.id,
+        );
+      } catch (_) {}
+    }
   }
 
   // ==================== NOTIFICATIONS ====================
@@ -894,8 +1141,9 @@ class FirestoreService {
   // ==================== CHATS & MESSAGES ====================
 
   /// Get an existing conversation or create a new one between two participants.
-  /// Generates a deterministic canonical ID so repeat requests for the same item/users
-  /// open the exact same private conversation thread.
+  /// Generates a deterministic canonical ID per pair of users so all messages
+  /// between two people live in one conversation regardless of which item,
+  /// match, or claim they started from.
   Future<ChatConversationModel> getOrCreateConversation({
     required String currentUserId,
     required String currentUserName,
@@ -906,16 +1154,48 @@ class FirestoreService {
     String? itemPhoto,
     String? claimId,
   }) async {
-    final sortedUserIds = [currentUserId, otherUserId]..sort();
-    final canonicalId = (itemId != null && itemId.isNotEmpty)
-        ? 'item_${itemId}_${sortedUserIds[0]}_${sortedUserIds[1]}'
-        : 'chat_${sortedUserIds[0]}_${sortedUserIds[1]}';
-
+    final canonicalId = ChatConversationModel.canonicalChatId(currentUserId, otherUserId);
     final docRef = _chatsCollection.doc(canonicalId);
+
+    // Merge any legacy per-item duplicate threads for this user pair into canonicalId.
+    await mergeDuplicateConversationsForPair(
+      userA: currentUserId,
+      userB: otherUserId,
+      userAName: currentUserName,
+      userBName: otherUserName,
+    );
+
     final doc = await docRef.get();
 
     if (doc.exists && doc.data() != null) {
-      return ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      final existing = ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      if (itemId != null && itemId.isNotEmpty && existing.relatedItemId != itemId) {
+        await docRef.update({
+          'relatedItemId': itemId,
+          if (itemTitle != null) 'relatedItemTitle': itemTitle,
+          if (itemPhoto != null) 'relatedItemPhoto': itemPhoto,
+          if (claimId != null) 'relatedClaimId': claimId,
+        });
+        return ChatConversationModel(
+          id: existing.id,
+          participantIds: existing.participantIds,
+          participantNames: existing.participantNames,
+          lastMessageText: existing.lastMessageText,
+          lastMessageTime: existing.lastMessageTime,
+          lastMessageSenderId: existing.lastMessageSenderId,
+          relatedItemId: itemId,
+          relatedItemTitle: itemTitle ?? existing.relatedItemTitle,
+          relatedItemPhoto: itemPhoto ?? existing.relatedItemPhoto,
+          relatedClaimId: claimId ?? existing.relatedClaimId,
+          isReportedForAbuse: existing.isReportedForAbuse,
+          reportedByUserId: existing.reportedByUserId,
+          reportReason: existing.reportReason,
+          reportedAt: existing.reportedAt,
+          unreadCounts: existing.unreadCounts,
+          createdAt: existing.createdAt,
+        );
+      }
+      return existing;
     }
 
     final newConversation = ChatConversationModel(
@@ -944,6 +1224,139 @@ class FirestoreService {
     return newConversation;
   }
 
+  /// Merges any duplicate/legacy per-item threads between [userA] and [userB]
+  /// into the single canonical `chat_<u1>_<u2>` conversation, preserving all
+  /// messages in time order with their item context and combining unread counts.
+  Future<void> mergeDuplicateConversationsForPair({
+    required String userA,
+    required String userB,
+    String? userAName,
+    String? userBName,
+  }) async {
+    if (userA.isEmpty || userB.isEmpty) return;
+    final canonicalId = ChatConversationModel.canonicalChatId(userA, userB);
+
+    try {
+      final snap = await _chatsCollection
+          .where('participantIds', arrayContains: userA)
+          .get();
+
+      final matching = snap.docs
+          .map((d) => ChatConversationModel.fromMap(d.data() as Map<String, dynamic>, d.id))
+          .where((c) => c.participantIds.contains(userB))
+          .toList();
+
+      final duplicates = matching.where((c) => c.id != canonicalId).toList();
+      if (duplicates.isEmpty) return;
+
+      final canonicalRef = _chatsCollection.doc(canonicalId);
+      final canonicalSnap = await canonicalRef.get();
+      ChatConversationModel? canonical = canonicalSnap.exists && canonicalSnap.data() != null
+          ? ChatConversationModel.fromMap(canonicalSnap.data() as Map<String, dynamic>, canonicalSnap.id)
+          : null;
+
+      final combinedUnread = <String, int>{
+        userA: canonical?.unreadCounts[userA] ?? 0,
+        userB: canonical?.unreadCounts[userB] ?? 0,
+      };
+      final combinedNames = <String, String>{
+        if (userAName != null && userAName.isNotEmpty) userA: userAName,
+        if (userBName != null && userBName.isNotEmpty) userB: userBName,
+        ...?canonical?.participantNames,
+      };
+
+      String lastMessageText = canonical?.lastMessageText ?? '';
+      DateTime lastMessageTime = canonical?.lastMessageTime ?? DateTime.fromMillisecondsSinceEpoch(0);
+      String lastMessageSenderId = canonical?.lastMessageSenderId ?? '';
+      String? relatedItemId = canonical?.relatedItemId;
+      String? relatedItemTitle = canonical?.relatedItemTitle;
+      String? relatedItemPhoto = canonical?.relatedItemPhoto;
+      String? relatedClaimId = canonical?.relatedClaimId;
+      bool isReported = canonical?.isReportedForAbuse ?? false;
+      String? reportedBy = canonical?.reportedByUserId;
+      String? reportReason = canonical?.reportReason;
+      DateTime? reportedAt = canonical?.reportedAt;
+      DateTime createdAt = canonical?.createdAt ?? DateTime.now();
+
+      for (final dup in duplicates) {
+        if (dup.createdAt.isBefore(createdAt)) createdAt = dup.createdAt;
+        for (final entry in dup.unreadCounts.entries) {
+          combinedUnread[entry.key] = (combinedUnread[entry.key] ?? 0) + entry.value;
+        }
+        for (final entry in dup.participantNames.entries) {
+          if (entry.value.trim().isNotEmpty && !combinedNames.containsKey(entry.key)) {
+            combinedNames[entry.key] = entry.value;
+          }
+        }
+        if (dup.isReportedForAbuse) {
+          isReported = true;
+          reportedBy ??= dup.reportedByUserId;
+          reportReason ??= dup.reportReason;
+          reportedAt ??= dup.reportedAt;
+        }
+        if (dup.lastMessageText.trim().isNotEmpty &&
+            (lastMessageText.trim().isEmpty || dup.lastMessageTime.isAfter(lastMessageTime))) {
+          lastMessageText = dup.lastMessageText;
+          lastMessageTime = dup.lastMessageTime;
+          lastMessageSenderId = dup.lastMessageSenderId;
+          relatedItemId = dup.relatedItemId ?? relatedItemId;
+          relatedItemTitle = dup.relatedItemTitle ?? relatedItemTitle;
+          relatedItemPhoto = dup.relatedItemPhoto ?? relatedItemPhoto;
+          relatedClaimId = dup.relatedClaimId ?? relatedClaimId;
+        }
+
+        // Copy messages from duplicate thread to canonical thread
+        final dupMsgsRef = _chatsCollection.doc(dup.id).collection('messages');
+        final dupMsgs = await dupMsgsRef.get();
+        for (final msgDoc in dupMsgs.docs) {
+          final msg = MessageModel.fromMap(msgDoc.data(), msgDoc.id);
+          final migrated = MessageModel(
+            id: msg.id,
+            chatId: canonicalId,
+            senderId: msg.senderId,
+            senderName: msg.senderName,
+            text: msg.text,
+            attachmentUrl: msg.attachmentUrl,
+            relatedItemId: msg.relatedItemId ?? dup.relatedItemId,
+            relatedItemTitle: msg.relatedItemTitle ?? dup.relatedItemTitle,
+            isRead: msg.isRead,
+            createdAt: msg.createdAt,
+          );
+          await canonicalRef.collection('messages').doc(msgDoc.id).set(migrated.toMap());
+          await msgDoc.reference.delete();
+        }
+        await _chatsCollection.doc(dup.id).delete();
+      }
+
+      if (lastMessageTime.millisecondsSinceEpoch == 0) {
+        lastMessageTime = createdAt;
+      }
+
+      final mergedModel = ChatConversationModel(
+        id: canonicalId,
+        participantIds: [userA, userB],
+        participantNames: combinedNames,
+        lastMessageText: lastMessageText,
+        lastMessageTime: lastMessageTime,
+        lastMessageSenderId: lastMessageSenderId,
+        relatedItemId: relatedItemId,
+        relatedItemTitle: relatedItemTitle,
+        relatedItemPhoto: relatedItemPhoto,
+        relatedClaimId: relatedClaimId,
+        isReportedForAbuse: isReported,
+        reportedByUserId: reportedBy,
+        reportReason: reportReason,
+        reportedAt: reportedAt,
+        unreadCounts: combinedUnread,
+        createdAt: createdAt,
+      );
+
+      await canonicalRef.set(mergedModel.toMap(), SetOptions(merge: true));
+    } catch (_) {
+      // Best-effort background merge
+    }
+  }
+
   /// Stream a single conversation by ID
   Stream<ChatConversationModel?> streamConversationById(String chatId) {
     return _chatsCollection.doc(chatId).snapshots().map((doc) {
@@ -954,7 +1367,9 @@ class FirestoreService {
     });
   }
 
-  /// Stream conversations for a specific user, sorted by last message time
+  /// Stream conversations for a specific user (one conversation per person),
+  /// sorted by last message time. Also triggers a background merge if legacy
+  /// per-item duplicates exist.
   Stream<List<ChatConversationModel>> streamUserConversations(String userId) {
     return _chatsCollection
         .where('participantIds', arrayContains: userId)
@@ -963,8 +1378,22 @@ class FirestoreService {
       final list = snapshot.docs
           .map((doc) => ChatConversationModel.fromMap(doc.data() as Map<String, dynamic>, doc.id))
           .toList();
-      list.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
-      return list;
+
+      // Trigger background merge for any user pair with >1 thread or non-canonical ID.
+      final countsByOther = <String, int>{};
+      for (final c in list) {
+        final otherId = c.getOtherParticipantId(userId);
+        if (otherId.isNotEmpty) {
+          countsByOther[otherId] = (countsByOther[otherId] ?? 0) + 1;
+        }
+      }
+      for (final entry in countsByOther.entries) {
+        if (entry.value > 1) {
+          mergeDuplicateConversationsForPair(userA: userId, userB: entry.key);
+        }
+      }
+
+      return ChatConversationModel.deduplicateByPerson(list, userId);
     });
   }
 
@@ -1003,6 +1432,8 @@ class FirestoreService {
     required String senderName,
     required String text,
     String? attachmentUrl,
+    String? relatedItemId,
+    String? relatedItemTitle,
     required String recipientId,
   }) async {
     final now = DateTime.now();
@@ -1013,6 +1444,8 @@ class FirestoreService {
       senderName: senderName,
       text: text,
       attachmentUrl: attachmentUrl,
+      relatedItemId: relatedItemId,
+      relatedItemTitle: relatedItemTitle,
       isRead: false,
       createdAt: now,
     );

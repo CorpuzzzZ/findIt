@@ -1,54 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'item_model.dart';
-
-enum TurnoverStatus {
-  requested,
-  accepted,
-  turnedOver,
-  completed,
-  declined;
-
-  String toMap() {
-    switch (this) {
-      case TurnoverStatus.turnedOver:
-        return 'turned_over';
-      default:
-        return name;
-    }
-  }
-
-  String get displayName {
-    switch (this) {
-      case TurnoverStatus.requested:
-        return 'Requested';
-      case TurnoverStatus.accepted:
-        return 'Accepted by office';
-      case TurnoverStatus.turnedOver:
-        return 'Turned over';
-      case TurnoverStatus.completed:
-        return 'Completed';
-      case TurnoverStatus.declined:
-        return 'Declined';
-    }
-  }
-
-  static TurnoverStatus? fromString(String? value) {
-    switch (value) {
-      case 'requested':
-        return TurnoverStatus.requested;
-      case 'accepted':
-        return TurnoverStatus.accepted;
-      case 'turned_over':
-        return TurnoverStatus.turnedOver;
-      case 'completed':
-        return TurnoverStatus.completed;
-      case 'declined':
-        return TurnoverStatus.declined;
-      default:
-        return null;
-    }
-  }
-}
+export 'item_model.dart' show TurnoverStatus;
 
 enum ClaimStatus {
   pending,
@@ -132,6 +84,7 @@ class ClaimModel {
   final String id;
   final String itemId;
   final String itemTitle;
+  final String? itemSerialNumber;
   final String? itemPhoto;
   final String itemCategory;
   final String itemLocation;
@@ -174,6 +127,7 @@ class ClaimModel {
     required this.id,
     required this.itemId,
     required this.itemTitle,
+    this.itemSerialNumber,
     this.itemPhoto,
     this.itemCategory = 'General',
     this.itemLocation = '',
@@ -241,6 +195,7 @@ class ClaimModel {
       id: documentId,
       itemId: map['itemId'] as String? ?? '',
       itemTitle: map['itemTitle'] as String? ?? '',
+      itemSerialNumber: map['itemSerialNumber'] as String?,
       itemPhoto: map['itemPhoto'] as String?,
       itemCategory: map['itemCategory'] as String? ?? 'General',
       itemLocation: map['itemLocation'] as String? ?? '',
@@ -288,6 +243,7 @@ class ClaimModel {
     return {
       'itemId': itemId,
       'itemTitle': itemTitle,
+      'itemSerialNumber': itemSerialNumber,
       'itemPhoto': itemPhoto,
       'itemCategory': itemCategory,
       'itemLocation': itemLocation,
@@ -333,6 +289,7 @@ class ClaimModel {
     String? id,
     String? itemId,
     String? itemTitle,
+    String? itemSerialNumber,
     String? itemPhoto,
     String? itemCategory,
     String? itemLocation,
@@ -370,6 +327,7 @@ class ClaimModel {
       id: id ?? this.id,
       itemId: itemId ?? this.itemId,
       itemTitle: itemTitle ?? this.itemTitle,
+      itemSerialNumber: itemSerialNumber ?? this.itemSerialNumber,
       itemPhoto: itemPhoto ?? this.itemPhoto,
       itemCategory: itemCategory ?? this.itemCategory,
       itemLocation: itemLocation ?? this.itemLocation,

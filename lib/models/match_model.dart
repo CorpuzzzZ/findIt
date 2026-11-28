@@ -4,6 +4,7 @@ class MatchModel {
   final String id;
   final String lostItemId;
   final String foundItemId;
+  final String? foundItemSerialNumber;
   final String lostItemTitle;
   final String foundItemTitle;
   final String lostItemCategory;
@@ -26,6 +27,7 @@ class MatchModel {
     required this.id,
     required this.lostItemId,
     required this.foundItemId,
+    this.foundItemSerialNumber,
     required this.lostItemTitle,
     required this.foundItemTitle,
     required this.lostItemCategory,
@@ -53,6 +55,7 @@ class MatchModel {
       id: docId,
       lostItemId: map['lostItemId'] as String? ?? '',
       foundItemId: map['foundItemId'] as String? ?? '',
+      foundItemSerialNumber: map['foundItemSerialNumber'] as String?,
       lostItemTitle: map['lostItemTitle'] as String? ?? '',
       foundItemTitle: map['foundItemTitle'] as String? ?? '',
       lostItemCategory: map['lostItemCategory'] as String? ?? 'General',
@@ -77,6 +80,7 @@ class MatchModel {
     return {
       'lostItemId': lostItemId,
       'foundItemId': foundItemId,
+      'foundItemSerialNumber': foundItemSerialNumber,
       'lostItemTitle': lostItemTitle,
       'foundItemTitle': foundItemTitle,
       'lostItemCategory': lostItemCategory,
@@ -101,6 +105,7 @@ class MatchModel {
     String? id,
     String? lostItemId,
     String? foundItemId,
+    String? foundItemSerialNumber,
     String? lostItemTitle,
     String? foundItemTitle,
     String? lostItemCategory,
@@ -123,6 +128,7 @@ class MatchModel {
       id: id ?? this.id,
       lostItemId: lostItemId ?? this.lostItemId,
       foundItemId: foundItemId ?? this.foundItemId,
+      foundItemSerialNumber: foundItemSerialNumber ?? this.foundItemSerialNumber,
       lostItemTitle: lostItemTitle ?? this.lostItemTitle,
       foundItemTitle: foundItemTitle ?? this.foundItemTitle,
       lostItemCategory: lostItemCategory ?? this.lostItemCategory,

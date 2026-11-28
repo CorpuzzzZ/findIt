@@ -17,11 +17,15 @@ import '../../widgets/app_image.dart';
 class ChatScreen extends StatefulWidget {
   final String chatId;
   final ChatConversationModel? initialConversation;
+  final String? contextItemId;
+  final String? contextItemTitle;
 
   const ChatScreen({
     super.key,
     required this.chatId,
     this.initialConversation,
+    this.contextItemId,
+    this.contextItemTitle,
   });
 
   @override
@@ -130,6 +134,8 @@ class _ChatScreenState extends State<ChatScreen> {
         senderName: user.fullName,
         text: text,
         attachmentUrl: attachmentUrl,
+        relatedItemId: widget.contextItemId,
+        relatedItemTitle: widget.contextItemTitle,
         recipientId: recipientId,
       );
 
@@ -621,6 +627,28 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: Column(
                               crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                               children: [
+                                if (msg.relatedItemTitle != null && msg.relatedItemTitle!.isNotEmpty) ...[
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isMe
+                                          ? Colors.white.withValues(alpha: 0.18)
+                                          : AppColors.primarySurface,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'Re: ${msg.relatedItemTitle}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isMe ? Colors.white : AppColors.primaryDark,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 // Photo attachment if present
                                 if (msg.attachmentUrl != null && msg.attachmentUrl!.isNotEmpty) ...[
                                   GestureDetector(

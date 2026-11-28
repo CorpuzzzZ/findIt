@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/item_model.dart';
 import '../providers/app_navigation_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
@@ -7,8 +8,8 @@ import '../widgets/findit_app_bar.dart';
 import '../screens/admin/home_placeholder.dart';
 import '../screens/admin/admin_reports_screen.dart';
 import '../screens/admin/admin_claims_screen.dart';
-import '../screens/admin/admin_users_screen.dart';
 import '../screens/admin/admin_messages_screen.dart';
+import '../screens/post/post_item_screen.dart';
 
 class AdminShell extends StatelessWidget {
   const AdminShell({super.key});
@@ -22,7 +23,7 @@ class AdminShell extends StatelessWidget {
       const AdminHomePlaceholder(),
       const AdminReportsScreen(),
       const AdminClaimsScreen(),
-      const AdminUsersScreen(),
+      const SizedBox.shrink(), // Post opens via push route
       const AdminMessagesScreen(),
     ];
 
@@ -80,10 +81,20 @@ class AdminShell extends StatelessWidget {
                 _buildNavItem(
                   context: context,
                   index: 3,
-                  icon: Icons.people_outline_rounded,
-                  activeIcon: Icons.people_rounded,
-                  label: 'Users',
-                  isSelected: currentIndex == 3,
+                  icon: Icons.add_box_outlined,
+                  activeIcon: Icons.add_box_rounded,
+                  label: 'Post',
+                  isSelected: false,
+                  onTapOverride: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const PostItemScreen(
+                          initialType: ItemType.found,
+                          adminFoundOnly: true,
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 _buildNavItem(
                   context: context,
@@ -108,12 +119,13 @@ class AdminShell extends StatelessWidget {
     required IconData activeIcon,
     required String label,
     required bool isSelected,
+    VoidCallback? onTapOverride,
   }) {
     final navProvider = context.read<AppNavigationProvider>();
     final color = isSelected ? AppColors.primary : AppColors.inactiveGrey;
 
     return InkWell(
-      onTap: () => navProvider.setAdminTabIndex(index),
+      onTap: onTapOverride ?? () => navProvider.setAdminTabIndex(index),
       borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

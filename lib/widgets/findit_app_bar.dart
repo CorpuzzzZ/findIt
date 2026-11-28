@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/app_navigation_provider.dart';
+import '../screens/admin/admin_users_screen.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import 'notification_bell_button.dart';
@@ -185,6 +186,10 @@ class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
                     },
                   );
                 }
+              } else if (value == 'users') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const AdminUsersPage()),
+                );
               } else if (value == 'messages') {
                 context.read<AppNavigationProvider>().setAdminTabIndex(4);
               } else if (value == 'logout') {
@@ -225,6 +230,16 @@ class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
                     Icon(Icons.settings_outlined, size: 20, color: AppColors.textHeading),
                     SizedBox(width: AppSpacing.sm),
                     Text('Account settings'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'users',
+                child: Row(
+                  children: [
+                    Icon(Icons.people_outline_rounded, size: 20, color: AppColors.textHeading),
+                    SizedBox(width: AppSpacing.sm),
+                    Text('Users'),
                   ],
                 ),
               ),

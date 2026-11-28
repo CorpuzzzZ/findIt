@@ -13,6 +13,7 @@ import '../chat/chat_screen.dart';
 import '../items/item_details_screen.dart';
 import '../../widgets/app_image.dart';
 import '../../widgets/claim_status_banner.dart';
+import '../../widgets/serial_badge.dart';
 
 class MatchDetailsScreen extends StatefulWidget {
   final MatchModel match;
@@ -103,6 +104,8 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
           builder: (_) => ChatScreen(
             chatId: conversation.id,
             initialConversation: conversation,
+            contextItemId: isLostUser ? widget.match.foundItemId : widget.match.lostItemId,
+            contextItemTitle: isLostUser ? widget.match.foundItemTitle : widget.match.lostItemTitle,
           ),
         ),
       );
@@ -347,6 +350,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
                     date: dateFormat.format(widget.match.foundIncidentDate),
                     photoUrl: widget.match.foundItemPhoto,
                     itemId: widget.match.foundItemId,
+                    serialNumber: widget.match.foundItemSerialNumber,
                   ),
                 ),
               ],
@@ -508,6 +512,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
     required String date,
     required String? photoUrl,
     required String itemId,
+    String? serialNumber,
   }) {
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -579,6 +584,10 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
             category,
             style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
           ),
+          if (!isLost && serialNumber != null && serialNumber.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            SerialBadge(serialNumber: serialNumber, compact: true),
+          ],
           const SizedBox(height: 4),
 
           // Location

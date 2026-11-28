@@ -7,7 +7,6 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import 'chat_screen.dart';
-import '../../widgets/app_image.dart';
 
 class ChatListScreen extends StatefulWidget {
   const ChatListScreen({super.key});
@@ -206,42 +205,17 @@ class _ChatListScreenState extends State<ChatListScreen> {
                           ),
                         );
                       },
-                      leading: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          CircleAvatar(
-                            radius: 24,
-                            backgroundColor: hasUnread ? AppColors.primary : AppColors.surfaceVariant,
-                            child: Text(
-                              otherInitials,
-                              style: TextStyle(
-                                color: hasUnread ? Colors.white : AppColors.textHeading,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16,
-                              ),
-                            ),
+                      leading: CircleAvatar(
+                        radius: 24,
+                        backgroundColor: hasUnread ? AppColors.primary : AppColors.surfaceVariant,
+                        child: Text(
+                          otherInitials,
+                          style: TextStyle(
+                            color: hasUnread ? Colors.white : AppColors.textHeading,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
                           ),
-                          if (conversation.relatedItemPhoto != null && conversation.relatedItemPhoto!.isNotEmpty)
-                            Positioned(
-                              bottom: -2,
-                              right: -2,
-                              child: Container(
-                                width: 20,
-                                height: 20,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 2),
-                                ),
-                                child: ClipOval(
-                                  child: AppImage(
-                                    url: conversation.relatedItemPhoto!,
-                                    fit: BoxFit.cover,
-                                    errorWidget: const Icon(Icons.inventory_2, size: 10),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
+                        ),
                       ),
                       title: Row(
                         children: [
@@ -268,60 +242,44 @@ class _ChatListScreenState extends State<ChatListScreen> {
                           ),
                         ],
                       ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (conversation.relatedItemTitle != null && conversation.relatedItemTitle!.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              'Re: ${conversation.relatedItemTitle}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.primary,
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                conversation.lastMessageText.isNotEmpty
+                                    ? conversation.lastMessageText
+                                    : 'No messages yet',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: hasUnread ? AppColors.textHeading : AppColors.textSecondary,
+                                  fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w400,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
-                          ],
-                          const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              Expanded(
+                            if (hasUnread) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                                 child: Text(
-                                  conversation.lastMessageText.isNotEmpty
-                                      ? conversation.lastMessageText
-                                      : 'No messages yet',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: hasUnread ? AppColors.textHeading : AppColors.textSecondary,
-                                    fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w400,
+                                  '$unreadCount',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              if (hasUnread) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.primary,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    '$unreadCount',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
                             ],
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     );
                   },

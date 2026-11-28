@@ -11,7 +11,9 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../items/item_details_screen.dart';
+import '../post/post_item_screen.dart';
 import 'admin_audit_log_screen.dart';
+import 'admin_users_screen.dart';
 
 class AdminHomePlaceholder extends StatefulWidget {
   const AdminHomePlaceholder({super.key});
@@ -88,6 +90,37 @@ class _AdminHomePlaceholderState extends State<AdminHomePlaceholder> {
               ),
               const SizedBox(height: AppSpacing.md),
 
+              // Admin Action: Post a Found Item (found only, held by office from start)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const PostItemScreen(
+                          initialType: ItemType.found,
+                          adminFoundOnly: true,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.add_box_outlined, size: 20),
+                  label: const Text(
+                    'Post a Found Item',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+
               // Live Dashboard Overview Title
               const Text(
                 'System Dashboard',
@@ -133,12 +166,20 @@ class _AdminHomePlaceholderState extends State<AdminHomePlaceholder> {
                       stream: _firestoreService.streamClaims(),
                       builder: (context, claimsSnap) {
                         final claims = claimsSnap.data ?? [];
-                        final openClaims = claims.where((c) => c.status == ClaimStatus.pending).length;
+                        final pendingItemTurnovers = allItems
+                            .where((i) => i.isFound && i.turnoverStatus == TurnoverStatus.requested)
+                            .length;
+                        final openClaims = claims
+                                .where((c) =>
+                                    c.status == ClaimStatus.pending ||
+                                    c.turnoverStatus == TurnoverStatus.requested)
+                                .length +
+                            pendingItemTurnovers;
 
                         return _buildMetricCard(
-                          title: 'Open Claims',
+                          title: 'Pending Review',
                           count: '$openClaims',
-                          subtitle: '${claims.length} total claims recorded',
+                          subtitle: '${claims.length} claims • $pendingItemTurnovers turnover req.',
                           color: AppColors.warning,
                           icon: Icons.pending_actions_rounded,
                         );
@@ -235,7 +276,11 @@ class _AdminHomePlaceholderState extends State<AdminHomePlaceholder> {
                       icon: Icons.people_outline_rounded,
                       label: 'Users',
                       color: const Color(0xFF1098AD),
-                      onTap: () => context.read<AppNavigationProvider>().setAdminTabIndex(3),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const AdminUsersPage()),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),

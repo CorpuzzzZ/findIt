@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:findit_app/models/claim_model.dart';
 import 'package:findit_app/models/item_model.dart';
+import 'package:findit_app/models/match_model.dart';
+import 'package:findit_app/models/message_model.dart';
 import 'package:findit_app/providers/auth_provider.dart';
 import 'package:findit_app/screens/claims/claims_to_review_screen.dart';
 import 'package:findit_app/screens/claims/my_claims_screen.dart';
 import 'package:findit_app/screens/user/home_placeholder.dart';
 import 'package:findit_app/widgets/claim_status_banner.dart';
 import 'package:findit_app/widgets/return_record_preview.dart';
+import 'package:findit_app/widgets/serial_badge.dart';
 import 'package:findit_app/widgets/turnover_progress_card.dart';
 
 void main() {
@@ -776,6 +779,212 @@ void main() {
       expect(find.text('Office Turnover Progress'), findsNWidgets(3));
       expect(find.text('Turnover Request Declined — Finder keeps holding the item'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    test('ItemModel turnover fields round-trip and keep isHoldingOffice false until completed', () {
+      final now = DateTime(2026, 11, 28);
+      final requestedItem = ItemModel(
+        id: 'f_to',
+        type: ItemType.found,
+        title: 'AirPods',
+        category: 'Electronics',
+        description: 'Found AirPods',
+        location: 'Library',
+        incidentDateTime: now,
+        isHoldingOffice: false,
+        turnoverStatus: TurnoverStatus.requested,
+        turnoverRequestedAt: now,
+        userId: 'finder_1',
+        createdAt: now,
+      );
+
+      final rtRequested = ItemModel.fromMap(requestedItem.toMap(), 'f_to');
+      expect(rtRequested.isHoldingOffice, isFalse);
+      expect(rtRequested.turnoverStatus, TurnoverStatus.requested);
+      expect(rtRequested.turnoverRequestedAt, isNotNull);
+
+      final completedItem = rtRequested.copyWith(
+        turnoverStatus: TurnoverStatus.completed,
+        turnoverEvidencePhotoUrl: 'https://example.com/item_turnover.jpg',
+        turnoverCompletedAt: now,
+        isHoldingOffice: true,
+      );
+      final rtCompleted = ItemModel.fromMap(completedItem.toMap(), 'f_to');
+      expect(rtCompleted.isHoldingOffice, isTrue);
+      expect(rtCompleted.turnoverStatus, TurnoverStatus.completed);
+      expect(rtCompleted.turnoverEvidencePhotoUrl, 'https://example.com/item_turnover.jpg');
+      expect(rtRequested.canFinderEdit, isTrue);
+      expect(rtRequested.copyWith(turnoverStatus: TurnoverStatus.accepted).canFinderEdit, isTrue);
+      expect(rtCompleted.canFinderEdit, isFalse);
+      expect(rtRequested.copyWith(isHoldingOffice: true).canFinderEdit, isFalse);
+    });
+
+    testWidgets('Found item serial number formats, round-trips, stays null for Lost items, and SerialBadge renders without overflow at 390px', (tester) async {
+      expect(ItemModel.formatSerialNumber(2026, 1), 'FND-2026-0001');
+      expect(ItemModel.formatSerialNumber(2026, 42), 'FND-2026-0042');
+      expect(ItemModel.formatSerialNumber(2026, 12345), 'FND-2026-12345');
+
+      final now = DateTime(2026, 11, 28);
+      final foundItem = ItemModel(
+        id: 'f_ser',
+        type: ItemType.found,
+        title: 'Silver Keychain',
+        category: 'Keys',
+        description: 'Found near gate',
+        location: 'Main Gate',
+        incidentDateTime: now,
+        serialNumber: 'FND-2026-0007',
+        userId: 'finder_1',
+        createdAt: now,
+      );
+      final foundRt = ItemModel.fromMap(foundItem.toMap(), 'f_ser');
+      expect(foundRt.serialNumber, 'FND-2026-0007');
+      // Turning over to office preserves the same serial number
+      final officeRt = foundRt.copyWith(isHoldingOffice: true);
+      expect(officeRt.serialNumber, 'FND-2026-0007');
+
+      final lostItem = ItemModel(
+        id: 'l_ser',
+        type: ItemType.lost,
+        title: 'Black Umbrella',
+        category: 'Accessories',
+        description: 'Lost in cafeteria',
+        location: 'Cafeteria',
+        incidentDateTime: now,
+        userId: 'owner_1',
+        createdAt: now,
+      );
+      final lostRt = ItemModel.fromMap(lostItem.toMap(), 'l_ser');
+      expect(lostRt.serialNumber, isNull);
+      expect(lostItem.toMap()['serialNumber'], isNull);
+
+      final claim = ClaimModel(
+        id: 'c_ser',
+        itemId: 'f_ser',
+        itemTitle: 'Silver Keychain',
+        itemSerialNumber: 'FND-2026-0007',
+        finderUserId: 'finder_1',
+        claimantId: 'owner_1',
+        claimantName: 'Owner',
+        claimDescription: 'Has brass tag',
+        createdAt: now,
+      );
+      expect(ClaimModel.fromMap(claim.toMap(), 'c_ser').itemSerialNumber, 'FND-2026-0007');
+
+      final match = MatchModel(
+        id: 'm_ser',
+        lostItemId: 'l_ser',
+        foundItemId: 'f_ser',
+        lostUserId: 'owner_1',
+        foundUserId: 'finder_1',
+        lostItemTitle: 'Black Umbrella',
+        foundItemTitle: 'Silver Keychain',
+        foundItemSerialNumber: 'FND-2026-0007',
+        lostItemCategory: 'Keys',
+        foundItemCategory: 'Keys',
+        lostItemLocation: 'Main Gate',
+        foundItemLocation: 'Main Gate',
+        lostIncidentDate: now,
+        foundIncidentDate: now,
+        confidenceScore: 90,
+        matchReasons: const ['Same category'],
+        createdAt: now,
+      );
+      expect(MatchModel.fromMap(match.toMap(), 'm_ser').foundItemSerialNumber, 'FND-2026-0007');
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: Wrap(
+                spacing: 6,
+                children: [
+                  SerialBadge(serialNumber: 'FND-2026-0007'),
+                  SerialBadge(serialNumber: 'FND-2026-0007', compact: true),
+                  SerialBadge(serialNumber: null),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('FND-2026-0007'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    test('ChatConversationModel canonicalChatId, deduplicateByPerson, and MessageModel item context', () {
+      expect(
+        ChatConversationModel.canonicalChatId('u_b', 'u_a'),
+        'chat_u_a_u_b',
+      );
+      expect(
+        ChatConversationModel.canonicalChatId('u_a', 'u_b'),
+        'chat_u_a_u_b',
+      );
+
+      final t1 = DateTime(2026, 11, 28, 10, 0);
+      final t2 = DateTime(2026, 11, 28, 11, 0);
+      final t3 = DateTime(2026, 11, 28, 12, 0);
+
+      final dupThreads = [
+        ChatConversationModel(
+          id: 'item_i1_u_a_u_b',
+          participantIds: const ['u_a', 'u_b'],
+          participantNames: const {'u_a': 'Alice', 'u_b': 'Bob'},
+          lastMessageText: 'About Roblox doll',
+          lastMessageTime: t1,
+          relatedItemId: 'i1',
+          relatedItemTitle: 'Roblox doll',
+          unreadCounts: const {'u_a': 1, 'u_b': 0},
+          createdAt: t1,
+        ),
+        ChatConversationModel(
+          id: 'item_i2_u_a_u_b',
+          participantIds: const ['u_a', 'u_b'],
+          participantNames: const {'u_a': 'Alice', 'u_b': 'Bob'},
+          lastMessageText: 'Found your wallet',
+          lastMessageTime: t2,
+          relatedItemId: 'i2',
+          relatedItemTitle: 'Wallet',
+          unreadCounts: const {'u_a': 2, 'u_b': 0},
+          createdAt: t2,
+        ),
+        ChatConversationModel(
+          id: 'item_i3_u_a_u_b',
+          participantIds: const ['u_a', 'u_b'],
+          participantNames: const {'u_a': 'Alice', 'u_b': 'Bob'},
+          lastMessageText: '', // empty "No messages yet" duplicate
+          lastMessageTime: t3,
+          relatedItemId: 'i3',
+          relatedItemTitle: 'Breeze',
+          unreadCounts: const {'u_a': 0, 'u_b': 0},
+          createdAt: t3,
+        ),
+      ];
+
+      final deduped = ChatConversationModel.deduplicateByPerson(dupThreads, 'u_a');
+      expect(deduped.length, 1);
+      expect(deduped.first.getOtherParticipantName('u_a'), 'Bob');
+      // Keeps newest non-empty message preview & time, ignoring empty duplicate
+      expect(deduped.first.lastMessageText, 'Found your wallet');
+      expect(deduped.first.lastMessageTime, t2);
+      // Combines unread counts across all duplicates
+      expect(deduped.first.getUnreadCount('u_a'), 3);
+
+      final msg = MessageModel(
+        id: 'm1',
+        chatId: 'chat_u_a_u_b',
+        senderId: 'u_a',
+        senderName: 'Alice',
+        text: 'Is this yours?',
+        relatedItemId: 'i2',
+        relatedItemTitle: 'Wallet',
+        createdAt: t2,
+      );
+      final msgRt = MessageModel.fromMap(msg.toMap(), 'm1');
+      expect(msgRt.relatedItemId, 'i2');
+      expect(msgRt.relatedItemTitle, 'Wallet');
     });
   });
 }

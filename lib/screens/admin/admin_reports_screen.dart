@@ -11,6 +11,8 @@ import '../../theme/app_spacing.dart';
 import '../items/item_details_screen.dart';
 import '../chat/chat_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/serial_badge.dart';
+import '../../widgets/turnover_progress_card.dart';
 
 class AdminReportsScreen extends StatefulWidget {
   const AdminReportsScreen({super.key});
@@ -97,6 +99,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
             item.description.toLowerCase().contains(query) ||
             item.location.toLowerCase().contains(query) ||
             (item.userName?.toLowerCase().contains(query) ?? false) ||
+            (item.serialNumber?.toLowerCase().contains(query) ?? false) ||
             item.category.toLowerCase().contains(query);
       }).toList();
     }
@@ -345,7 +348,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
                 controller: _searchController,
                 onChanged: (v) => setState(() => _searchQuery = v),
                 decoration: InputDecoration(
-                  hintText: 'Search community reports...',
+                  hintText: 'Search reports or serial (e.g. FND-2026-0001)...',
                   prefixIcon: const Icon(Icons.search_rounded, color: AppColors.inactiveGrey),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(
@@ -556,6 +559,10 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
                         ),
                       ),
                     ],
+                    if (item.isFound && (item.serialNumber?.isNotEmpty ?? false)) ...[
+                      const SizedBox(width: 6),
+                      SerialBadge(serialNumber: item.serialNumber, compact: true),
+                    ],
                     const Spacer(),
                     if (item.isFlagged)
                       Container(
@@ -662,6 +669,10 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
                       ],
                     ),
                   ),
+                ],
+                if (item.turnoverStatus != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  TurnoverProgressCard(status: item.turnoverStatus!),
                 ],
                 const SizedBox(height: AppSpacing.sm),
                 const Divider(height: 12),

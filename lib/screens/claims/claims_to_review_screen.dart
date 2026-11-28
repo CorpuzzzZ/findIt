@@ -9,6 +9,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../widgets/app_image.dart';
 import '../../widgets/return_record_preview.dart';
+import '../../widgets/serial_badge.dart';
 import '../../widgets/turnover_progress_card.dart';
 import 'claim_details_screen.dart';
 
@@ -322,6 +323,10 @@ class _ClaimsToReviewScreenState extends State<ClaimsToReviewScreen>
                             ),
                           ],
                         ),
+                        if (claim.itemSerialNumber != null && claim.itemSerialNumber!.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          SerialBadge(serialNumber: claim.itemSerialNumber, compact: true),
+                        ],
                         const SizedBox(height: 4),
                         Row(
                           children: [

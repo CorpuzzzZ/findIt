@@ -9,6 +9,7 @@ import '../../theme/app_spacing.dart';
 import '../items/item_details_screen.dart';
 import '../post/post_item_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/serial_badge.dart';
 
 class MyPostsScreen extends StatefulWidget {
   const MyPostsScreen({super.key});
@@ -51,58 +52,6 @@ class _MyPostsScreenState extends State<MyPostsScreen> with SingleTickerProvider
         return AppColors.inactiveGrey;
       case ItemStatus.flagged:
         return AppColors.danger;
-    }
-  }
-
-  Future<void> _handleVerifyFoundItem(ItemModel item, String userId) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: const Text('Verify Found Item', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: Text(
-          'Confirm that "${item.title}" is physically with you and matches its post? It will appear in the "Ready to claim" tab for its owner.',
-          style: const TextStyle(fontSize: 14, height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0D9488),
-              minimumSize: const Size(0, 40),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Confirm & Verify'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    try {
-      await _firestoreService.verifyFoundItem(
-        item.id,
-        verifiedByRole: 'finder',
-        verifiedById: userId,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Item verified — now listed in Ready to claim'),
-            backgroundColor: Color(0xFF0D9488),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to verify item: $e'), backgroundColor: AppColors.danger),
-        );
-      }
     }
   }
 
@@ -342,6 +291,8 @@ class _MyPostsScreenState extends State<MyPostsScreen> with SingleTickerProvider
                                       ],
                                     ),
                                   ),
+                                if (item.isFound && (item.serialNumber?.isNotEmpty ?? false))
+                                  SerialBadge(serialNumber: item.serialNumber, compact: true),
                               ],
                             ),
                             const SizedBox(height: 4),
@@ -386,44 +337,6 @@ class _MyPostsScreenState extends State<MyPostsScreen> with SingleTickerProvider
                       ),
                     ),
                   ],
-                  const SizedBox(height: AppSpacing.sm),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (item.isFound &&
-                          !item.isFlagged &&
-                          (item.status == ItemStatus.reported || item.status == ItemStatus.possibleMatch))
-                        ElevatedButton.icon(
-                          onPressed: () => _handleVerifyFoundItem(item, item.userId),
-                          icon: const Icon(Icons.verified_user_outlined, size: 15),
-                          label: const Text('Verify Item', style: TextStyle(fontSize: 12)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0D9488),
-                            minimumSize: const Size(0, 34),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                        ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PostItemScreen(editItem: item),
-                            ),
-                          );
-                          if (mounted) setState(() {});
-                        },
-                        icon: const Icon(Icons.edit_outlined, size: 14),
-                        label: const Text('Edit Post', style: TextStyle(fontSize: 12)),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),

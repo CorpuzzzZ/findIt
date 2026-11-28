@@ -19,6 +19,7 @@ import '../../widgets/app_image.dart';
 class PostItemScreen extends StatefulWidget {
   final ItemType initialType;
   final ItemModel? editItem;
+  final bool adminFoundOnly;
   final FirestoreService? firestoreService;
   final StorageService? storageService;
 
@@ -26,6 +27,7 @@ class PostItemScreen extends StatefulWidget {
     super.key,
     this.initialType = ItemType.lost,
     this.editItem,
+    this.adminFoundOnly = false,
     this.firestoreService,
     this.storageService,
   });
@@ -115,7 +117,10 @@ class _PostItemScreenState extends State<PostItemScreen> {
         _customLocationController.text = item.location;
       }
     } else {
-      _itemType = widget.initialType;
+      _itemType = widget.adminFoundOnly ? ItemType.found : widget.initialType;
+      if (widget.adminFoundOnly) {
+        _isHoldingOffice = true;
+      }
     }
   }
 
@@ -297,7 +302,11 @@ class _PostItemScreenState extends State<PostItemScreen> {
           : null;
 
       if (widget.editItem != null) {
-        final updatedItem = widget.editItem!.copyWith(
+        final existing = widget.editItem!;
+        final alreadyAtOffice = existing.isHoldingOffice;
+        final requestTurnover =
+            _itemType == ItemType.found && !alreadyAtOffice && _isHoldingOffice;
+        final updatedItem = existing.copyWith(
           type: _itemType,
           title: _titleController.text.trim(),
           category: categoryText,
@@ -305,7 +314,13 @@ class _PostItemScreenState extends State<PostItemScreen> {
           location: locationText,
           incidentDateTime: _incidentDateTime,
           photoUrls: allPhotoUrls,
-          isHoldingOffice: _itemType == ItemType.found && _isHoldingOffice,
+          isHoldingOffice: alreadyAtOffice,
+          turnoverStatus: requestTurnover && existing.turnoverStatus == null
+              ? TurnoverStatus.requested
+              : existing.turnoverStatus,
+          turnoverRequestedAt: requestTurnover && existing.turnoverRequestedAt == null
+              ? DateTime.now()
+              : existing.turnoverRequestedAt,
           privateDetails: _privateDetailsController.text.trim().isNotEmpty
               ? _privateDetailsController.text.trim()
               : null,
@@ -318,6 +333,14 @@ class _PostItemScreenState extends State<PostItemScreen> {
         );
 
         await _firestoreService.updateItem(updatedItem);
+
+        if (requestTurnover && existing.turnoverStatus == null) {
+          await _firestoreService.notifyAdminsOfItemTurnoverRequest(
+            itemId: existing.id,
+            itemTitle: updatedItem.title,
+            finderName: userName,
+          );
+        }
 
         // Run real rule-based matching engine safely in background
         List<MatchModel> matchesFound = [];
@@ -370,16 +393,28 @@ class _PostItemScreenState extends State<PostItemScreen> {
         return;
       }
 
+      final isAdminPost = widget.adminFoundOnly || (user?.isAdmin ?? false);
+      final effectiveType = (isAdminPost && widget.editItem == null)
+          ? ItemType.found
+          : _itemType;
+      final requestOfficeTurnover =
+          !isAdminPost && effectiveType == ItemType.found && _isHoldingOffice;
+      final now = DateTime.now();
+
       final newItem = ItemModel(
         id: '', // Will be assigned by Firestore
-        type: _itemType,
+        type: effectiveType,
         title: _titleController.text.trim(),
         category: categoryText,
         description: _descriptionController.text.trim(),
         location: locationText,
         incidentDateTime: _incidentDateTime,
         photoUrls: allPhotoUrls,
-        isHoldingOffice: _itemType == ItemType.found && _isHoldingOffice,
+        // Admin-posted found items are held by the office from the start (no turnover needed);
+        // user-posted found items stay with the finder until office turnover completes.
+        isHoldingOffice: isAdminPost && effectiveType == ItemType.found,
+        turnoverStatus: requestOfficeTurnover ? TurnoverStatus.requested : null,
+        turnoverRequestedAt: requestOfficeTurnover ? now : null,
         privateDetails: _privateDetailsController.text.trim().isNotEmpty
             ? _privateDetailsController.text.trim()
             : null,
@@ -389,12 +424,20 @@ class _PostItemScreenState extends State<PostItemScreen> {
             : null,
         status: ItemStatus.reported,
         userId: userId,
-        userName: userName,
+        userName: isAdminPost ? 'Lost & Found Office' : userName,
         userEmail: userEmail,
-        createdAt: DateTime.now(),
+        createdAt: now,
       );
 
       final docId = await _firestoreService.createItem(newItem);
+
+      if (requestOfficeTurnover) {
+        await _firestoreService.notifyAdminsOfItemTurnoverRequest(
+          itemId: docId,
+          itemTitle: newItem.title,
+          finderName: userName,
+        );
+      }
 
       // Run real rule-based matching engine safely in background
       List<MatchModel> matchesFound = [];
@@ -402,7 +445,8 @@ class _PostItemScreenState extends State<PostItemScreen> {
         setState(() {
           _uploadProgressText = 'Checking for possible matches...';
         });
-        final itemWithId = newItem.copyWith(id: docId);
+        final itemWithId =
+            await _firestoreService.getItemById(docId) ?? newItem.copyWith(id: docId);
         final matchingService = MatchingEngineService();
         matchesFound = await matchingService.runMatchingForItem(itemWithId);
       } catch (matchingErr) {
@@ -420,15 +464,17 @@ class _PostItemScreenState extends State<PostItemScreen> {
               ),
               backgroundColor: AppColors.primary,
               duration: const Duration(seconds: 6),
-              action: SnackBarAction(
-                label: 'View Matches',
-                textColor: AppColors.surfaceWhite,
-                onPressed: () {
-                  try {
-                    context.read<AppNavigationProvider>().setUserTabIndex(1);
-                  } catch (_) {}
-                },
-              ),
+              action: isAdminPost
+                  ? null
+                  : SnackBarAction(
+                      label: 'View Matches',
+                      textColor: AppColors.surfaceWhite,
+                      onPressed: () {
+                        try {
+                          context.read<AppNavigationProvider>().setUserTabIndex(1);
+                        } catch (_) {}
+                      },
+                    ),
             ),
           );
         } else {
@@ -467,6 +513,15 @@ class _PostItemScreenState extends State<PostItemScreen> {
   @override
   Widget build(BuildContext context) {
     final dateFormat = DateFormat('EEE, MMM dd, yyyy • h:mm a');
+    bool isAdminUser = false;
+    try {
+      isAdminUser = context.watch<AuthProvider>().currentUser?.isAdmin ?? false;
+    } catch (_) {}
+    final isAdminFoundOnly =
+        widget.adminFoundOnly || (isAdminUser && widget.editItem == null);
+    if (isAdminFoundOnly && _itemType != ItemType.found) {
+      _itemType = ItemType.found;
+    }
 
     return PopScope(
       canPop: !_isSubmitting,
@@ -502,6 +557,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (!isAdminFoundOnly) ...[
                 // Item Type Selector Segmented Control
                 Container(
                   padding: const EdgeInsets.all(4),
@@ -595,6 +651,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
+                ],
 
                 // Photos Section
                 Row(
@@ -963,42 +1020,73 @@ class _PostItemScreenState extends State<PostItemScreen> {
                 ),
                 const SizedBox(height: AppSpacing.md),
 
-                // Found Item: Holding Office Toggle
+                // Found Item: Holding Office Toggle (or Office-held notice for admin)
                 if (_itemType == ItemType.found) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceWhite,
-                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                      border: Border.all(color: AppColors.borderLight),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.business_center_outlined, color: AppColors.primary, size: 22),
-                        const SizedBox(width: AppSpacing.sm),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Deposited at Office Desk',
-                                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                              ),
-                              Text(
-                                'Check this if the item was handed to Lost & Found Office',
-                                style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                              ),
-                            ],
+                  if (isAdminFoundOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySurface,
+                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                        border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.business_center_rounded, color: AppColors.primary, size: 22),
+                          SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Held by Lost & Found Office',
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.primaryDark),
+                                ),
+                                Text(
+                                  'This found item is recorded as at the office from the start and needs no turnover process.',
+                                  style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        Switch(
-                          value: _isHoldingOffice,
-                          onChanged: (val) => setState(() => _isHoldingOffice = val),
-                          activeTrackColor: AppColors.primary,
-                        ),
-                      ],
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceWhite,
+                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                        border: Border.all(color: AppColors.borderLight),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.business_center_outlined, color: AppColors.primary, size: 22),
+                          const SizedBox(width: AppSpacing.sm),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Deposited at Office Desk',
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                ),
+                                Text(
+                                  'Send a turnover request to the office (requires acceptance & photo proof)',
+                                  style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            value: _isHoldingOffice,
+                            onChanged: (val) => setState(() => _isHoldingOffice = val),
+                            activeTrackColor: AppColors.primary,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
                   const SizedBox(height: AppSpacing.lg),
                 ],
 

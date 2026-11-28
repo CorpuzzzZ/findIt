@@ -9,6 +9,7 @@ import '../../theme/app_spacing.dart';
 import '../items/item_details_screen.dart';
 import '../post/post_item_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/serial_badge.dart';
 
 class UserHomePlaceholder extends StatefulWidget {
   const UserHomePlaceholder({super.key});
@@ -159,14 +160,15 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
       } else if (_selectedDateFilter == 'Past 30 Days') {
         if (now.difference(item.incidentDateTime).inDays > 30) return false;
       }
-      // Search query filter (UC-05 keywords across title, description, location, category)
+      // Search query filter (UC-05 keywords across title, description, location, category, serial)
       if (_searchQuery.isNotEmpty) {
         final query = _searchQuery.toLowerCase();
         final matchesTitle = item.title.toLowerCase().contains(query);
         final matchesDesc = item.description.toLowerCase().contains(query);
         final matchesLoc = item.location.toLowerCase().contains(query);
         final matchesCat = item.category.toLowerCase().contains(query);
-        if (!matchesTitle && !matchesDesc && !matchesLoc && !matchesCat) {
+        final matchesSerial = (item.serialNumber ?? '').toLowerCase().contains(query);
+        if (!matchesTitle && !matchesDesc && !matchesLoc && !matchesCat && !matchesSerial) {
           return false;
         }
       }
@@ -798,6 +800,10 @@ class _ItemFeedCard extends StatelessWidget {
                       color: AppColors.textHeading,
                     ),
                   ),
+                  if (item.isFound && (item.serialNumber?.isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 3),
+                    SerialBadge(serialNumber: item.serialNumber, compact: true),
+                  ],
                   const SizedBox(height: 2),
 
                   // Category

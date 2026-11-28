@@ -7,6 +7,8 @@ class MessageModel {
   final String senderName;
   final String text;
   final String? attachmentUrl;
+  final String? relatedItemId;
+  final String? relatedItemTitle;
   final bool isRead;
   final DateTime createdAt;
 
@@ -17,6 +19,8 @@ class MessageModel {
     required this.senderName,
     required this.text,
     this.attachmentUrl,
+    this.relatedItemId,
+    this.relatedItemTitle,
     this.isRead = false,
     required this.createdAt,
   });
@@ -29,6 +33,8 @@ class MessageModel {
       senderName: map['senderName'] as String? ?? '',
       text: map['text'] as String? ?? '',
       attachmentUrl: map['attachmentUrl'] as String?,
+      relatedItemId: map['relatedItemId'] as String?,
+      relatedItemTitle: map['relatedItemTitle'] as String?,
       isRead: map['isRead'] as bool? ?? false,
       createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
@@ -41,6 +47,8 @@ class MessageModel {
       'senderName': senderName,
       'text': text,
       'attachmentUrl': attachmentUrl,
+      if (relatedItemId != null) 'relatedItemId': relatedItemId,
+      if (relatedItemTitle != null) 'relatedItemTitle': relatedItemTitle,
       'isRead': isRead,
       'createdAt': Timestamp.fromDate(createdAt),
     };
@@ -155,5 +163,100 @@ class ChatConversationModel {
   /// Get unread count for a given user
   int getUnreadCount(String currentUserId) {
     return unreadCounts[currentUserId] ?? 0;
+  }
+
+  /// Deterministic canonical conversation ID for a pair of users.
+  static String canonicalChatId(String userA, String userB) {
+    final sorted = [userA, userB]..sort();
+    return 'chat_${sorted[0]}_${sorted[1]}';
+  }
+
+  /// Merges duplicate conversations for the same pair of users into one row
+  /// per person, combining unread counts and keeping the latest non-empty
+  /// message preview and timestamp.
+  static List<ChatConversationModel> deduplicateByPerson(
+    List<ChatConversationModel> conversations,
+    String currentUserId,
+  ) {
+    final grouped = <String, List<ChatConversationModel>>{};
+    for (final c in conversations) {
+      final otherId = c.getOtherParticipantId(currentUserId);
+      final key = otherId.isNotEmpty ? otherId : c.id;
+      grouped.putIfAbsent(key, () => []).add(c);
+    }
+
+    final merged = <ChatConversationModel>[];
+    for (final entry in grouped.entries) {
+      final list = entry.value;
+      if (list.length == 1) {
+        merged.add(list.first);
+        continue;
+      }
+
+      final canonicalId = entry.key != list.first.id
+          ? canonicalChatId(currentUserId, entry.key)
+          : list.first.id;
+      final canonical = list.firstWhere(
+        (c) => c.id == canonicalId,
+        orElse: () => list.first,
+      );
+
+      // Prefer the newest non-empty message preview; fall back to newest overall.
+      final withText = list.where((c) => c.lastMessageText.trim().isNotEmpty).toList()
+        ..sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+      final byTime = [...list]
+        ..sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+      final latest = withText.isNotEmpty ? withText.first : byTime.first;
+
+      final combinedUnread = <String, int>{};
+      final combinedNames = <String, String>{};
+      bool anyReported = false;
+      String? reportedBy;
+      String? reportReason;
+      DateTime? reportedAt;
+      DateTime earliestCreated = list.first.createdAt;
+
+      for (final c in list) {
+        for (final u in c.unreadCounts.entries) {
+          combinedUnread[u.key] = (combinedUnread[u.key] ?? 0) + u.value;
+        }
+        for (final n in c.participantNames.entries) {
+          if (n.value.trim().isNotEmpty) {
+            combinedNames[n.key] = n.value;
+          }
+        }
+        if (c.isReportedForAbuse) {
+          anyReported = true;
+          reportedBy ??= c.reportedByUserId;
+          reportReason ??= c.reportReason;
+          reportedAt ??= c.reportedAt;
+        }
+        if (c.createdAt.isBefore(earliestCreated)) {
+          earliestCreated = c.createdAt;
+        }
+      }
+
+      merged.add(ChatConversationModel(
+        id: canonical.id,
+        participantIds: canonical.participantIds,
+        participantNames: combinedNames.isNotEmpty ? combinedNames : canonical.participantNames,
+        lastMessageText: latest.lastMessageText,
+        lastMessageTime: latest.lastMessageTime,
+        lastMessageSenderId: latest.lastMessageSenderId,
+        relatedItemId: latest.relatedItemId ?? canonical.relatedItemId,
+        relatedItemTitle: latest.relatedItemTitle ?? canonical.relatedItemTitle,
+        relatedItemPhoto: latest.relatedItemPhoto ?? canonical.relatedItemPhoto,
+        relatedClaimId: latest.relatedClaimId ?? canonical.relatedClaimId,
+        isReportedForAbuse: anyReported,
+        reportedByUserId: reportedBy,
+        reportReason: reportReason,
+        reportedAt: reportedAt,
+        unreadCounts: combinedUnread,
+        createdAt: earliestCreated,
+      ));
+    }
+
+    merged.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+    return merged;
   }
 }

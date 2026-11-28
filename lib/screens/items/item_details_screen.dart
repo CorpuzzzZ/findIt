@@ -1,4 +1,6 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../models/claim_model.dart';
@@ -8,6 +10,7 @@ import '../../providers/app_navigation_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../services/matching_engine_service.dart';
+import '../../services/storage_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../claims/submit_claim_screen.dart';
@@ -16,6 +19,8 @@ import '../matches/match_details_screen.dart';
 import '../post/post_item_screen.dart';
 import '../../widgets/app_image.dart';
 import '../../widgets/claim_status_banner.dart';
+import '../../widgets/serial_badge.dart';
+import '../../widgets/turnover_progress_card.dart';
 
 class ItemDetailsScreen extends StatefulWidget {
   final String itemId;
@@ -33,7 +38,115 @@ class ItemDetailsScreen extends StatefulWidget {
 
 class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
   final FirestoreService _firestoreService = FirestoreService();
+  final StorageService _storageService = StorageService();
+  final ImagePicker _picker = ImagePicker();
   bool _isUpdating = false;
+  XFile? _turnoverEvidenceFile;
+  Uint8List? _turnoverEvidenceBytes;
+
+  Future<void> _pickTurnoverEvidence(ImageSource source) async {
+    try {
+      final picked = await _picker.pickImage(
+        source: source,
+        imageQuality: 70,
+        maxWidth: 1200,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _turnoverEvidenceFile = picked;
+        _turnoverEvidenceBytes = bytes;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to select photo: $e'), backgroundColor: AppColors.danger),
+      );
+    }
+  }
+
+  Future<void> _handleAcceptItemTurnover(ItemModel item) async {
+    setState(() => _isUpdating = true);
+    try {
+      await _firestoreService.acceptItemTurnoverRequest(item);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Turnover request accepted. Finder notified to bring the item.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error accepting turnover: $e'), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
+  Future<void> _handleDeclineItemTurnover(ItemModel item) async {
+    setState(() => _isUpdating = true);
+    try {
+      await _firestoreService.declineItemTurnoverRequest(item);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Turnover request declined. Finder keeps holding the item.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error declining turnover: $e'), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
+  Future<void> _handleCompleteItemTurnover(ItemModel item) async {
+    final file = _turnoverEvidenceFile;
+    if (file == null) return;
+
+    final finderName = context.read<AuthProvider>().currentUser?.fullName ?? 'Finder';
+    setState(() => _isUpdating = true);
+    try {
+      final url = await _storageService.uploadTurnoverEvidencePhoto(
+        file: file,
+        claimId: 'item_${item.id}',
+      );
+      await _firestoreService.completeItemTurnoverToOffice(
+        item,
+        turnoverEvidencePhotoUrl: url,
+        finderName: finderName,
+      );
+      if (mounted) {
+        setState(() {
+          _turnoverEvidenceFile = null;
+          _turnoverEvidenceBytes = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Turnover completed! Post updated to show item is at the office.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error completing turnover: $e'), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
 
   Future<void> _handleOpenChat(ItemModel item) async {
     final currentUser = context.read<AuthProvider>().currentUser;
@@ -73,6 +186,8 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
           builder: (_) => ChatScreen(
             chatId: conversation.id,
             initialConversation: conversation,
+            contextItemId: item.id,
+            contextItemTitle: item.title,
           ),
         ),
       );
@@ -106,128 +221,8 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     }
   }
 
-  Future<void> _handleAdvanceStatus(ItemModel item) async {
-    final next = item.status.nextStatusForType(item.type);
-    if (next == null ||
-        next == ItemStatus.verifiedAwaitingClaim ||
-        next == ItemStatus.closed) {
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: const Text('Update Status', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: Text(
-          'Advance item status from "${item.status.displayName}" to "${next.displayName}"?\n\n'
-          'Status flow strictly follows: Reported ➔ Possible match ➔ Claimed ➔ Verified ➔ Returned ➔ Closed.',
-          style: const TextStyle(fontSize: 14, height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(minimumSize: const Size(0, 40)),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('Advance to ${next.displayName}'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _isUpdating = true);
-    try {
-      await _firestoreService.advanceItemStatus(item.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Item advanced to "${next.displayName}"')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error updating status: $e'), backgroundColor: AppColors.danger),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
-    }
-  }
-
-  Future<void> _handleVerifyFoundItem(ItemModel item, {required bool asAdmin}) async {
-    final currentUser = context.read<AuthProvider>().currentUser;
-    if (currentUser == null) return;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: Text(
-          asAdmin ? 'Verify Surrendered Item at Office' : 'Verify Found Item',
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          asAdmin
-              ? 'Confirm that "${item.title}" was surrendered at the office and matches its post? It will be listed in the "Ready to claim" tab.'
-              : 'Confirm that "${item.title}" is physically with you and matches its post? It will be listed in the "Ready to claim" tab for its owner.',
-          style: const TextStyle(fontSize: 14, height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0D9488),
-              minimumSize: const Size(0, 40),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Confirm & Verify'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _isUpdating = true);
-    try {
-      await _firestoreService.verifyFoundItem(
-        item.id,
-        verifiedByRole: asAdmin ? 'admin' : 'finder',
-        verifiedById: currentUser.id,
-        atOffice: asAdmin,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              asAdmin
-                  ? 'Item verified at office — now listed in Ready to claim'
-                  : 'Found item verified — now listed in Ready to claim',
-            ),
-            backgroundColor: const Color(0xFF0D9488),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Verification failed: $e'), backgroundColor: AppColors.danger),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
-    }
-  }
-
   Future<void> _handleDeletePost(ItemModel item) async {
+    if (!(context.read<AuthProvider>().currentUser?.isAdmin ?? false)) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -422,7 +417,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
             ),
             centerTitle: true,
             actions: [
-              if (isOwner || isAdmin)
+              if ((isOwner && item.canFinderEdit) || isAdmin)
                 PopupMenuButton<String>(
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
                   icon: const Icon(Icons.more_vert_rounded, color: AppColors.textHeading),
@@ -442,7 +437,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                     }
                   },
                   itemBuilder: (ctx) => [
-                    if (isOwner && item.status != ItemStatus.closed && item.status != ItemStatus.returned)
+                    if (isOwner && item.canFinderEdit)
                       const PopupMenuItem(
                         value: 'edit',
                         child: Row(
@@ -475,16 +470,17 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                           ],
                         ),
                       ),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.danger),
-                          SizedBox(width: 8),
-                          Text('Delete Post', style: TextStyle(color: AppColors.danger)),
-                        ],
+                    if (isAdmin)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.danger),
+                            SizedBox(width: 8),
+                            Text('Delete Post', style: TextStyle(color: AppColors.danger)),
+                          ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
             ],
@@ -645,6 +641,8 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                           ],
                         ),
                       ),
+                    if (item.isFound && (item.serialNumber?.isNotEmpty ?? false))
+                      SerialBadge(serialNumber: item.serialNumber),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -678,6 +676,16 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                       if (item.userName != null && item.userName!.isNotEmpty) ...[
                         const Divider(height: 16),
                         _buildDetailRow(Icons.person_outline_rounded, 'Reported By', item.userName!),
+                      ],
+                      if (item.isFound) ...[
+                        const Divider(height: 16),
+                        _buildDetailRow(
+                          Icons.qr_code_2_rounded,
+                          'Serial No.',
+                          (item.serialNumber?.trim().isNotEmpty ?? false)
+                              ? item.serialNumber!
+                              : 'Assigning...',
+                        ),
                       ],
                       if (item.isFound) ...[
                         const Divider(height: 16),
@@ -945,32 +953,172 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                   const SizedBox(height: AppSpacing.md),
                 ],
 
+                if (item.isFound && item.turnoverStatus != null && (isOwner || isAdmin)) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488).withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                      border: Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.3)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TurnoverProgressCard(status: item.turnoverStatus!),
+                        const SizedBox(height: AppSpacing.sm),
+                        if (item.turnoverStatus == TurnoverStatus.requested) ...[
+                          Text(
+                            isAdmin
+                                ? 'The finder requested to turn this found item over to the office. Accept to allow the finder to bring the item, or decline.'
+                                : 'Turnover requested. Waiting for the office admin to accept your request before you bring the item.',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+                          ),
+                          if (isAdmin) ...[
+                            const SizedBox(height: AppSpacing.sm),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: _isUpdating ? null : () => _handleDeclineItemTurnover(item),
+                                    child: const Text('Decline'),
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: ElevatedButton(
+                                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+                                    onPressed: _isUpdating ? null : () => _handleAcceptItemTurnover(item),
+                                    child: const Text('Accept Turnover'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ] else if (item.turnoverStatus == TurnoverStatus.accepted) ...[
+                          Text(
+                            isAdmin
+                                ? 'Turnover accepted. When the finder hands the item over, take or upload a proof photo of the item received at the office to complete the turnover.'
+                                : 'Accepted by the office — hand the item to the office. The office will attach the proof photo when they receive it.',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+                          ),
+                          if (isAdmin) ...[
+                            const SizedBox(height: AppSpacing.sm),
+                            if (_turnoverEvidenceBytes != null) ...[
+                              Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                                    child: Image.memory(
+                                      _turnoverEvidenceBytes!,
+                                      width: double.infinity,
+                                      height: 160,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: Material(
+                                      color: Colors.black54,
+                                      shape: const CircleBorder(),
+                                      child: IconButton(
+                                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+                                        onPressed: _isUpdating
+                                            ? null
+                                            : () => setState(() {
+                                                  _turnoverEvidenceFile = null;
+                                                  _turnoverEvidenceBytes = null;
+                                                }),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                            ],
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _isUpdating
+                                        ? null
+                                        : () => _pickTurnoverEvidence(ImageSource.camera),
+                                    icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                                    label: const Text('Camera', overflow: TextOverflow.ellipsis),
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _isUpdating
+                                        ? null
+                                        : () => _pickTurnoverEvidence(ImageSource.gallery),
+                                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                                    label: const Text('Gallery', overflow: TextOverflow.ellipsis),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                            ElevatedButton.icon(
+                              onPressed: (_isUpdating || _turnoverEvidenceFile == null)
+                                  ? null
+                                  : () => _handleCompleteItemTurnover(item),
+                              icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                              label: Text(
+                                _isUpdating ? 'Completing Turnover...' : 'Complete turnover',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0D9488),
+                                minimumSize: const Size(double.infinity, 48),
+                              ),
+                            ),
+                          ],
+                        ] else if (item.turnoverStatus == TurnoverStatus.completed) ...[
+                          const Text(
+                            'Turnover completed. This item is now at the Lost & Found Office.',
+                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+                          ),
+                          if (item.turnoverEvidencePhotoUrl != null &&
+                              item.turnoverEvidencePhotoUrl!.isNotEmpty) ...[
+                            const SizedBox(height: AppSpacing.sm),
+                            const Text(
+                              'Turnover Evidence (Private Documentation)',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.textHeading),
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                              child: SizedBox(
+                                width: double.infinity,
+                                height: 160,
+                                child: AppImage(
+                                  url: item.turnoverEvidencePhotoUrl!,
+                                  fit: BoxFit.cover,
+                                  errorWidget: const Center(
+                                    child: Icon(Icons.broken_image_rounded, color: AppColors.inactiveGrey),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ] else if (item.turnoverStatus == TurnoverStatus.declined) ...[
+                          const Text(
+                            'Turnover request declined by the office. You remain the holder of this item.',
+                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+
                 // Action Buttons
                 if (isOwner || isAdmin) ...[
-                  if (item.isFound &&
-                      !item.isFlagged &&
-                      (item.status == ItemStatus.reported || item.status == ItemStatus.possibleMatch)) ...[
-                    if (isOwner && !item.isHoldingOffice)
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0D9488),
-                        ),
-                        onPressed: _isUpdating ? null : () => _handleVerifyFoundItem(item, asAdmin: false),
-                        icon: const Icon(Icons.verified_user_outlined, size: 18),
-                        label: const Text('Verify Found Item (Ready to Claim)'),
-                      ),
-                    if (isAdmin && !isOwner)
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0D9488),
-                        ),
-                        onPressed: _isUpdating ? null : () => _handleVerifyFoundItem(item, asAdmin: true),
-                        icon: const Icon(Icons.verified_user_outlined, size: 18),
-                        label: const Text('Verify at Office (Ready to Claim)'),
-                      ),
-                    const SizedBox(height: AppSpacing.sm),
-                  ],
-                  if (isOwner && item.status != ItemStatus.closed && item.status != ItemStatus.returned) ...[
+                  if (isOwner && item.canFinderEdit) ...[
                     OutlinedButton.icon(
                       onPressed: () {
                         Navigator.of(context).push(
@@ -1016,17 +1164,6 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                         );
                       },
                     ),
-                  ] else ...[
-                    if (item.status.nextStatusForType(item.type) != null &&
-                        item.status.nextStatusForType(item.type) != ItemStatus.verifiedAwaitingClaim &&
-                        item.status.nextStatusForType(item.type) != ItemStatus.closed) ...[
-                      ElevatedButton.icon(
-                        onPressed: _isUpdating ? null : () => _handleAdvanceStatus(item),
-                        icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                        label: Text('Advance to "${item.status.nextStatusForType(item.type)!.displayName}"'),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                    ],
                   ],
                 ] else ...[
                   // Public visitor action

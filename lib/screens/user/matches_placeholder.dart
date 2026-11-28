@@ -10,6 +10,7 @@ import '../../services/matching_engine_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/serial_badge.dart';
 import '../claims/claim_details_screen.dart';
 import '../items/item_details_screen.dart';
 import '../matches/match_details_screen.dart';
@@ -63,58 +64,6 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
       }
     } finally {
       if (mounted) setState(() => _isScanning = false);
-    }
-  }
-
-  Future<void> _handleVerifyFoundItem(ItemModel item, String userId) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: const Text('Verify Found Item', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: Text(
-          'Confirm that "${item.title}" is physically with you and matches its post? It will be listed in the "Ready to claim" tab for its owner.',
-          style: const TextStyle(fontSize: 14, height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0D9488),
-              minimumSize: const Size(0, 40),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Confirm & Verify'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    try {
-      await _firestoreService.verifyFoundItem(
-        item.id,
-        verifiedByRole: 'finder',
-        verifiedById: userId,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Item verified — now listed in Ready to claim'),
-            backgroundColor: Color(0xFF0D9488),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to verify item: $e'), backgroundColor: AppColors.danger),
-        );
-      }
     }
   }
 
@@ -560,6 +509,10 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
                                               color: AppColors.textSecondary,
                                             ),
                                           ),
+                                          if (claim.itemSerialNumber != null && claim.itemSerialNumber!.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            SerialBadge(serialNumber: claim.itemSerialNumber, compact: true),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -706,9 +659,6 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
           itemBuilder: (context, idx) {
             final item = items[idx];
             final statusColor = _getStatusColor(item.status);
-            final canFinderVerify = item.isFound &&
-                !item.isFlagged &&
-                (item.status == ItemStatus.reported || item.status == ItemStatus.possibleMatch);
 
             return Card(
               elevation: 0,
@@ -826,6 +776,10 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textHeading),
                                 ),
+                                if (item.isFound && (item.serialNumber?.isNotEmpty ?? false)) ...[
+                                  const SizedBox(height: 4),
+                                  SerialBadge(serialNumber: item.serialNumber, compact: true),
+                                ],
                                 const SizedBox(height: 2),
                                 Text(
                                   '${item.location} • ${dateFormat.format(item.incidentDateTime)}',
@@ -837,44 +791,6 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
                           const Icon(Icons.chevron_right_rounded, color: AppColors.inactiveGrey),
                         ],
                       ),
-                      if (canFinderVerify || (item.status != ItemStatus.closed && item.status != ItemStatus.returned)) ...[
-                        const SizedBox(height: AppSpacing.sm),
-                        Wrap(
-                          alignment: WrapAlignment.end,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            if (canFinderVerify)
-                              ElevatedButton.icon(
-                                onPressed: () => _handleVerifyFoundItem(item, userId),
-                                icon: const Icon(Icons.verified_user_outlined, size: 15),
-                                label: const Text('Verify Item', style: TextStyle(fontSize: 12)),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0D9488),
-                                  minimumSize: const Size(0, 34),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                ),
-                              ),
-                            if (item.status != ItemStatus.closed && item.status != ItemStatus.returned)
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => PostItemScreen(editItem: item),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.edit_outlined, size: 14),
-                                label: const Text('Edit Post', style: TextStyle(fontSize: 12)),
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -1020,6 +936,10 @@ class _MatchCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 10, color: AppColors.inactiveGrey),
                           ),
+                          if (match.foundItemSerialNumber != null && match.foundItemSerialNumber!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            SerialBadge(serialNumber: match.foundItemSerialNumber, compact: true),
+                          ],
                         ],
                       ),
                     ),

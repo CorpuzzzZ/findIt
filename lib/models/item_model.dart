@@ -12,6 +12,55 @@ enum ItemType {
   }
 }
 
+enum TurnoverStatus {
+  requested,
+  accepted,
+  turnedOver,
+  completed,
+  declined;
+
+  String toMap() {
+    switch (this) {
+      case TurnoverStatus.turnedOver:
+        return 'turned_over';
+      default:
+        return name;
+    }
+  }
+
+  String get displayName {
+    switch (this) {
+      case TurnoverStatus.requested:
+        return 'Requested';
+      case TurnoverStatus.accepted:
+        return 'Accepted by office';
+      case TurnoverStatus.turnedOver:
+        return 'Turned over';
+      case TurnoverStatus.completed:
+        return 'Completed';
+      case TurnoverStatus.declined:
+        return 'Declined';
+    }
+  }
+
+  static TurnoverStatus? fromString(String? value) {
+    switch (value) {
+      case 'requested':
+        return TurnoverStatus.requested;
+      case 'accepted':
+        return TurnoverStatus.accepted;
+      case 'turned_over':
+        return TurnoverStatus.turnedOver;
+      case 'completed':
+        return TurnoverStatus.completed;
+      case 'declined':
+        return TurnoverStatus.declined;
+      default:
+        return null;
+    }
+  }
+}
+
 enum ItemStatus {
   reported,
   possibleMatch,
@@ -190,6 +239,12 @@ class ItemModel {
   final String? verifiedByRole; // 'finder' or 'admin'
   final String? verifiedById;
   final DateTime? verifiedAt;
+  final TurnoverStatus? turnoverStatus;
+  final String? turnoverEvidencePhotoUrl;
+  final DateTime? turnoverRequestedAt;
+  final DateTime? turnoverAcceptedAt;
+  final DateTime? turnoverCompletedAt;
+  final String? serialNumber;
 
   const ItemModel({
     required this.id,
@@ -216,11 +271,24 @@ class ItemModel {
     this.verifiedByRole,
     this.verifiedById,
     this.verifiedAt,
+    this.turnoverStatus,
+    this.turnoverEvidencePhotoUrl,
+    this.turnoverRequestedAt,
+    this.turnoverAcceptedAt,
+    this.turnoverCompletedAt,
+    this.serialNumber,
   });
+
+  /// Formats a sequential found-item serial number, e.g. "FND-2026-0001".
+  static String formatSerialNumber(int year, int sequence) =>
+      'FND-$year-${sequence.toString().padLeft(4, '0')}';
 
   bool get isLost => type == ItemType.lost;
   bool get isFound => type == ItemType.found;
   bool get isFinished => status == ItemStatus.returned || status == ItemStatus.closed;
+  bool get canFinderEdit =>
+      !isFinished &&
+      !(isFound && (isHoldingOffice || turnoverStatus == TurnoverStatus.completed));
 
   String get verifiedHolderLabel {
     if (verifiedByRole == 'admin' || (verifiedByRole == null && isHoldingOffice)) {
@@ -261,6 +329,12 @@ class ItemModel {
       verifiedByRole: map['verifiedByRole'] as String?,
       verifiedById: map['verifiedById'] as String?,
       verifiedAt: (map['verifiedAt'] as Timestamp?)?.toDate(),
+      turnoverStatus: TurnoverStatus.fromString(map['turnoverStatus'] as String?),
+      turnoverEvidencePhotoUrl: map['turnoverEvidencePhotoUrl'] as String?,
+      turnoverRequestedAt: (map['turnoverRequestedAt'] as Timestamp?)?.toDate(),
+      turnoverAcceptedAt: (map['turnoverAcceptedAt'] as Timestamp?)?.toDate(),
+      turnoverCompletedAt: (map['turnoverCompletedAt'] as Timestamp?)?.toDate(),
+      serialNumber: map['serialNumber'] as String?,
     );
   }
 
@@ -289,6 +363,18 @@ class ItemModel {
       'verifiedByRole': verifiedByRole,
       'verifiedById': verifiedById,
       'verifiedAt': verifiedAt != null ? Timestamp.fromDate(verifiedAt!) : null,
+      'turnoverStatus': turnoverStatus?.toMap(),
+      'turnoverEvidencePhotoUrl': turnoverEvidencePhotoUrl,
+      'turnoverRequestedAt': turnoverRequestedAt != null
+          ? Timestamp.fromDate(turnoverRequestedAt!)
+          : null,
+      'turnoverAcceptedAt': turnoverAcceptedAt != null
+          ? Timestamp.fromDate(turnoverAcceptedAt!)
+          : null,
+      'turnoverCompletedAt': turnoverCompletedAt != null
+          ? Timestamp.fromDate(turnoverCompletedAt!)
+          : null,
+      'serialNumber': serialNumber,
     };
   }
 
@@ -318,6 +404,12 @@ class ItemModel {
     String? verifiedByRole,
     String? verifiedById,
     DateTime? verifiedAt,
+    TurnoverStatus? turnoverStatus,
+    String? turnoverEvidencePhotoUrl,
+    DateTime? turnoverRequestedAt,
+    DateTime? turnoverAcceptedAt,
+    DateTime? turnoverCompletedAt,
+    String? serialNumber,
   }) {
     return ItemModel(
       id: id ?? this.id,
@@ -344,6 +436,13 @@ class ItemModel {
       verifiedByRole: verifiedByRole ?? this.verifiedByRole,
       verifiedById: verifiedById ?? this.verifiedById,
       verifiedAt: verifiedAt ?? this.verifiedAt,
+      turnoverStatus: turnoverStatus ?? this.turnoverStatus,
+      turnoverEvidencePhotoUrl:
+          turnoverEvidencePhotoUrl ?? this.turnoverEvidencePhotoUrl,
+      turnoverRequestedAt: turnoverRequestedAt ?? this.turnoverRequestedAt,
+      turnoverAcceptedAt: turnoverAcceptedAt ?? this.turnoverAcceptedAt,
+      turnoverCompletedAt: turnoverCompletedAt ?? this.turnoverCompletedAt,
+      serialNumber: serialNumber ?? this.serialNumber,
     );
   }
 }

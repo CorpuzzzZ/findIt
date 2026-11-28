@@ -11,6 +11,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import 'claim_details_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/serial_badge.dart';
 
 class SubmitClaimScreen extends StatefulWidget {
   final ItemModel item;
@@ -137,6 +138,7 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
         id: '',
         itemId: widget.item.id,
         itemTitle: widget.item.title,
+        itemSerialNumber: widget.item.serialNumber,
         itemPhoto: widget.item.photoUrls.isNotEmpty ? widget.item.photoUrls.first : null,
         itemCategory: widget.item.category,
         itemLocation: widget.item.location,
@@ -269,6 +271,10 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
                               '${widget.item.category} • ${widget.item.location}',
                               style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                             ),
+                            if (widget.item.serialNumber != null && widget.item.serialNumber!.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              SerialBadge(serialNumber: widget.item.serialNumber, compact: true),
+                            ],
                           ],
                         ),
                       ),
