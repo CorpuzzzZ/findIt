@@ -15,6 +15,7 @@ class AuthProvider extends ChangeNotifier {
   final AuthService _authService;
   StreamSubscription<User?>? _authSubscription;
   StreamSubscription<UserModel?>? _userProfileSubscription;
+  bool _disposed = false;
 
   UserModel? _currentUser;
   AuthStatus _status = AuthStatus.uninitialized;
@@ -57,8 +58,8 @@ class AuthProvider extends ChangeNotifier {
               _currentUser = profile;
               _status = AuthStatus.authenticated;
             } else {
+              _status = AuthStatus.unauthenticated;
               _currentUser = null;
-              _status = AuthStatus.authenticated;
             }
             notifyListeners();
           }, onError: (_) {
@@ -79,6 +80,14 @@ class AuthProvider extends ChangeNotifier {
 
   void clearError() {
     _errorMessage = null;
+    notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
+    }
   }
 
   // Sign In — returns a friendly error message or null on success
@@ -104,19 +113,19 @@ class AuthProvider extends ChangeNotifier {
     } on FirebaseAuthException catch (e) {
       debugPrint('FirebaseAuthException during signIn: code=${e.code}, message=${e.message}');
       _status = AuthStatus.unauthenticated;
-      _errorMessage = _mapFirebaseError(e.code, e.message);
+      _errorMessage = mapFirebaseError(e.code);
       notifyListeners();
       return _errorMessage;
     } on FirebaseException catch (e) {
       debugPrint('FirebaseException during signIn: plugin=${e.plugin}, code=${e.code}, message=${e.message}');
       _status = AuthStatus.unauthenticated;
-      _errorMessage = _mapFirebaseError(e.code, e.message);
+      _errorMessage = mapFirebaseError(e.code);
       notifyListeners();
       return _errorMessage;
     } catch (e) {
       debugPrint('General exception during signIn: $e');
       _status = AuthStatus.unauthenticated;
-      _errorMessage = _mapFirebaseError(_extractCode(e.toString()), e.toString());
+      _errorMessage = mapFirebaseError(extractErrorCode(e.toString()));
       notifyListeners();
       return _errorMessage;
     }
@@ -152,19 +161,19 @@ class AuthProvider extends ChangeNotifier {
     } on FirebaseAuthException catch (e) {
       debugPrint('FirebaseAuthException during register: code=${e.code}, message=${e.message}');
       _status = AuthStatus.unauthenticated;
-      _errorMessage = _mapFirebaseError(e.code, e.message);
+      _errorMessage = mapFirebaseError(e.code);
       notifyListeners();
       return _errorMessage;
     } on FirebaseException catch (e) {
       debugPrint('FirebaseException during register: plugin=${e.plugin}, code=${e.code}, message=${e.message}');
       _status = AuthStatus.unauthenticated;
-      _errorMessage = _mapFirebaseError(e.code, e.message);
+      _errorMessage = mapFirebaseError(e.code);
       notifyListeners();
       return _errorMessage;
     } catch (e) {
       debugPrint('General exception during register: $e');
       _status = AuthStatus.unauthenticated;
-      _errorMessage = _mapFirebaseError(_extractCode(e.toString()), e.toString());
+      _errorMessage = mapFirebaseError(extractErrorCode(e.toString()));
       notifyListeners();
       return _errorMessage;
     }
@@ -177,15 +186,15 @@ class AuthProvider extends ChangeNotifier {
       await _authService.sendPasswordResetEmail(email);
       return null;
     } on FirebaseAuthException catch (e) {
-      _errorMessage = _mapFirebaseError(e.code, e.message);
+      _errorMessage = mapFirebaseError(e.code);
       notifyListeners();
       return _errorMessage;
     } on FirebaseException catch (e) {
-      _errorMessage = _mapFirebaseError(e.code, e.message);
+      _errorMessage = mapFirebaseError(e.code);
       notifyListeners();
       return _errorMessage;
     } catch (e) {
-      _errorMessage = _mapFirebaseError(_extractCode(e.toString()), e.toString());
+      _errorMessage = mapFirebaseError(extractErrorCode(e.toString()));
       notifyListeners();
       return _errorMessage;
     }
@@ -193,20 +202,27 @@ class AuthProvider extends ChangeNotifier {
 
   // Sign Out
   Future<void> signOut() async {
+    _userProfileSubscription?.cancel();
+    _userProfileSubscription = null;
     await _authService.signOut();
     _currentUser = null;
     _status = AuthStatus.unauthenticated;
     notifyListeners();
   }
 
-  // Map Firebase error codes to user-friendly messages
-  String _mapFirebaseError(String code, [String? rawMessage]) {
-    switch (code) {
-      case 'user-not-found':
-        return 'No account found with this email address.';
-      case 'wrong-password':
+  // Map Firebase error codes to user-friendly messages (never expose raw exceptions or codes)
+  static String mapFirebaseError(String code) {
+    final normalized = code
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^(firebase_auth|cloud_firestore|auth)/'), '')
+        .trim();
+
+    switch (normalized) {
       case 'invalid-credential':
-        return 'Incorrect email or password. Please try again.';
+      case 'wrong-password':
+      case 'user-not-found':
+      case 'invalid-login-credentials':
+        return 'Incorrect email or password.';
       case 'invalid-email':
         return 'Please enter a valid email address.';
       case 'user-disabled':
@@ -216,38 +232,47 @@ class AuthProvider extends ChangeNotifier {
       case 'weak-password':
         return 'Password must be at least 6 characters.';
       case 'too-many-requests':
-        return 'Too many failed attempts. Please try again later.';
+        return 'Too many attempts. Try again later.';
       case 'network-request-failed':
-        return 'Network error. Check your connection and try again.';
-      case 'operation-not-allowed':
-        return 'Email/Password sign-in is disabled in your Firebase project. Please enable Email/Password under Authentication > Sign-in method in Firebase Console.';
-      case 'permission-denied':
-        return 'Database permission denied. Please check Cloud Firestore security rules in Firebase Console.';
       case 'unavailable':
-        return 'Firebase service is currently unavailable. Check your connection and try again.';
+        return 'No connection. Check your internet and try again.';
+      case 'operation-not-allowed':
+        return 'Email/Password sign-in is currently unavailable. Contact the office.';
+      case 'permission-denied':
+        return 'You do not have permission to perform this action.';
       default:
-        if (rawMessage != null && rawMessage.isNotEmpty) {
-          final cleaned = rawMessage
-              .replaceAll(RegExp(r'\[[^\]]+\]'), '')
-              .replaceAll('Exception:', '')
-              .trim();
-          if (cleaned.isNotEmpty) {
-            return cleaned;
-          }
-        }
-        return 'Something went wrong ($code). Please try again.';
+        return 'Something went wrong. Please try again.';
     }
   }
 
-  String _extractCode(String errorString) {
-    // Firebase errors often appear as [firebase_auth/code] or [cloud_firestore/code] message
-    final regex = RegExp(r'\[(?:firebase_auth|cloud_firestore)/([^\]]+)\]');
-    final match = regex.firstMatch(errorString);
-    return match?.group(1) ?? 'unknown';
+  static String extractErrorCode(String errorString) {
+    final bracketMatch = RegExp(r'\[(?:firebase_auth|cloud_firestore)/([^\]]+)\]').firstMatch(errorString);
+    if (bracketMatch != null) return bracketMatch.group(1) ?? 'unknown';
+
+    final parenMatch = RegExp(r'\(auth/([^\)]+)\)').firstMatch(errorString);
+    if (parenMatch != null) return parenMatch.group(1) ?? 'unknown';
+
+    final lower = errorString.toLowerCase();
+    for (final known in [
+      'invalid-credential',
+      'wrong-password',
+      'user-not-found',
+      'invalid-login-credentials',
+      'user-disabled',
+      'too-many-requests',
+      'network-request-failed',
+      'invalid-email',
+      'email-already-in-use',
+      'weak-password',
+    ]) {
+      if (lower.contains(known)) return known;
+    }
+    return 'unknown';
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _authSubscription?.cancel();
     _userProfileSubscription?.cancel();
     super.dispose();

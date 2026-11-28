@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/notification_model.dart';
+import '../../models/match_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../claims/claim_details_screen.dart';
+import '../claims/claims_to_review_screen.dart';
+import '../matches/match_details_screen.dart';
 
 class NotificationsScreen extends StatelessWidget {
   final FirestoreService? firestoreService;
@@ -49,17 +54,53 @@ class NotificationsScreen extends StatelessWidget {
     }
   }
 
-  void _handleNotificationTap(BuildContext context, NotificationModel notif) {
+  Future<void> _handleNotificationTap(BuildContext context, NotificationModel notif) async {
     final refId = notif.referenceId;
     if (refId == null || refId.isEmpty) return;
 
     switch (notif.type) {
       case NotificationType.match:
-        Navigator.of(context).pushNamed('/item-details', arguments: refId);
+        if (refId.contains('_')) {
+          try {
+            final doc = await FirebaseFirestore.instance.collection('matches').doc(refId).get();
+            if (doc.exists && doc.data() != null && context.mounted) {
+              final match = MatchModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => MatchDetailsScreen(match: match)),
+              );
+              return;
+            }
+          } catch (_) {}
+        }
+        if (context.mounted) {
+          Navigator.of(context).pushNamed('/item-details', arguments: refId);
+        }
         break;
       case NotificationType.claim:
       case NotificationType.handover:
-        Navigator.of(context).pushNamed('/claim-details', arguments: refId);
+        final currentUser = context.read<AuthProvider>().currentUser;
+        if (notif.type == NotificationType.claim && currentUser != null) {
+          try {
+            final claim = await _service.getClaimById(refId);
+            if (!context.mounted) return;
+            if (claim != null && claim.finderUserId == currentUser.id) {
+              final nav = Navigator.of(context);
+              nav.push(MaterialPageRoute(builder: (_) => const ClaimsToReviewScreen()));
+              nav.push(
+                MaterialPageRoute(
+                  builder: (_) => ClaimDetailsScreen(
+                    claimId: claim.id,
+                    initialClaim: claim,
+                  ),
+                ),
+              );
+              return;
+            }
+          } catch (_) {}
+        }
+        if (context.mounted) {
+          Navigator.of(context).pushNamed('/claim-details', arguments: refId);
+        }
         break;
       case NotificationType.message:
         Navigator.of(context).pushNamed('/chat', arguments: refId);

@@ -101,7 +101,7 @@ class ChatConversationModel {
       reportReason: map['reportReason'] as String?,
       reportedAt: (map['reportedAt'] as Timestamp?)?.toDate(),
       unreadCounts: (map['unreadCounts'] as Map<String, dynamic>?)?.map(
-            (k, v) => MapEntry(k, (v as num).toInt()),
+            (k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0),
           ) ??
           {},
       createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),

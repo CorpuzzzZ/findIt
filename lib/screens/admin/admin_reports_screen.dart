@@ -31,6 +31,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
     'All',
     'Reported',
     'Possible match',
+    'Verified — awaiting claim',
     'Claimed',
     'Verified',
     'Returned',
@@ -56,6 +57,8 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
         return AppColors.primary;
       case ItemStatus.possibleMatch:
         return const Color(0xFF7048E8);
+      case ItemStatus.verifiedAwaitingClaim:
+        return const Color(0xFF0D9488);
       case ItemStatus.claimed:
         return AppColors.warning;
       case ItemStatus.verified:
@@ -163,28 +166,97 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
   Future<void> _handleFlagDialog(ItemModel item) async {
     final user = context.read<AuthProvider>().currentUser;
     final reasonController = TextEditingController();
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
+          title: const Text('Flag for Moderation Review', style: TextStyle(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter reason for placing this post into the moderation queue:',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: reasonController,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. Inappropriate photo, spam, duplicate',
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                minimumSize: const Size(0, 40),
+              ),
+              onPressed: () {
+                if (reasonController.text.trim().isNotEmpty) {
+                  Navigator.of(ctx).pop(true);
+                }
+              },
+              child: const Text('Flag Post'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true) return;
+
+      try {
+        await _firestoreService.flagItem(item.id, reason: reasonController.text.trim());
+
+        if (user != null) {
+          await _firestoreService.recordAuditLog(
+            adminId: user.id,
+            adminName: user.fullName,
+            action: AuditAction.postFlagged,
+            targetId: item.id,
+            targetName: item.title,
+            details: 'Reason: ${reasonController.text.trim()}',
+          );
+        }
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Post flagged successfully')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to flag post: $e'), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    } finally {
+      reasonController.dispose();
+    }
+  }
+
+  Future<void> _handleVerifyAtOffice(ItemModel item) async {
+    final user = context.read<AuthProvider>().currentUser;
+    if (user == null) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: const Text('Flag for Moderation Review', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter reason for placing this post into the moderation queue:',
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            TextField(
-              controller: reasonController,
-              decoration: const InputDecoration(
-                hintText: 'e.g. Inappropriate photo, spam, duplicate',
-                isDense: true,
-              ),
-            ),
-          ],
+        title: const Text('Verify Surrendered Item', style: TextStyle(fontWeight: FontWeight.w700)),
+        content: Text(
+          'Confirm that "${item.title}" was surrendered at the office and matches its post?\n\n'
+          'It will be marked "Verified — awaiting claim" and listed in the Ready to claim tab.',
+          style: const TextStyle(fontSize: 14, height: 1.5),
         ),
         actions: [
           TextButton(
@@ -193,15 +265,11 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.danger,
+              backgroundColor: const Color(0xFF0D9488),
               minimumSize: const Size(0, 40),
             ),
-            onPressed: () {
-              if (reasonController.text.trim().isNotEmpty) {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: const Text('Flag Post'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Verify at Office'),
           ),
         ],
       ),
@@ -210,28 +278,24 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
     if (confirmed != true) return;
 
     try {
-      await _firestoreService.flagItem(item.id, reason: reasonController.text.trim());
-
-      if (user != null) {
-        await _firestoreService.recordAuditLog(
-          adminId: user.id,
-          adminName: user.fullName,
-          action: AuditAction.postFlagged,
-          targetId: item.id,
-          targetName: item.title,
-          details: 'Reason: ${reasonController.text.trim()}',
-        );
-      }
-
+      await _firestoreService.verifyFoundItem(
+        item.id,
+        verifiedByRole: 'admin',
+        verifiedById: user.id,
+        atOffice: true,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Post flagged successfully')),
+          const SnackBar(
+            content: Text('Item verified at office — listed in Ready to claim'),
+            backgroundColor: Color(0xFF0D9488),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to flag post: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text('Failed to verify item: $e'), backgroundColor: AppColors.danger),
         );
       }
     }
@@ -603,9 +667,21 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> with SingleTick
                 const Divider(height: 12),
 
                 // Moderation Actions Toolbar
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 4,
                   children: [
+                    if (item.isFound &&
+                        !item.isFlagged &&
+                        (item.status == ItemStatus.reported || item.status == ItemStatus.possibleMatch))
+                      TextButton.icon(
+                        onPressed: () => _handleVerifyAtOffice(item),
+                        icon: const Icon(Icons.verified_user_outlined, size: 16, color: Color(0xFF0D9488)),
+                        label: const Text(
+                          'Verify at Office',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     // View Details
                     TextButton.icon(
                       onPressed: () {

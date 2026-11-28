@@ -39,6 +39,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Uint8List? _selectedAttachmentBytes;
   bool _isSending = false;
   String _uploadProgressText = '';
+  int _previousMessageCount = 0;
 
   @override
   void initState() {
@@ -157,77 +158,81 @@ class _ChatScreenState extends State<ChatScreen> {
     if (user == null) return;
 
     final reasonController = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Report Conversation', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Reporting this chat allows Lost & Found administrators to review the messages for harassment, fraud, or violations of community guidelines.',
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: reasonController,
-              maxLines: 3,
-              decoration: InputDecoration(
-                hintText: 'Describe the violation or concern...',
-                filled: true,
-                fillColor: AppColors.surfaceVariant,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: AppColors.borderLight),
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Report Conversation', style: TextStyle(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Reporting this chat allows Lost & Found administrators to review the messages for harassment, fraud, or violations of community guidelines.',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: reasonController,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  hintText: 'Describe the violation or concern...',
+                  filled: true,
+                  fillColor: AppColors.surfaceVariant,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: AppColors.borderLight),
+                  ),
                 ),
               ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: () {
+                if (reasonController.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Please provide a reason for the report.')),
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Submit Report', style: TextStyle(color: Colors.white)),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () {
-              if (reasonController.text.trim().isEmpty) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('Please provide a reason for the report.')),
-                );
-                return;
-              }
-              Navigator.of(ctx).pop(true);
-            },
-            child: const Text('Submit Report', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (confirmed == true && reasonController.text.trim().isNotEmpty) {
-      try {
-        await _firestoreService.reportChatForAbuse(
-          chatId: widget.chatId,
-          reportedByUserId: user.id,
-          reason: reasonController.text.trim(),
-        );
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Report submitted. Admin moderators will review this conversation.'),
-            backgroundColor: AppColors.primary,
-          ),
-        );
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to submit report: $e')),
-        );
+      if (confirmed == true && reasonController.text.trim().isNotEmpty) {
+        try {
+          await _firestoreService.reportChatForAbuse(
+            chatId: widget.chatId,
+            reportedByUserId: user.id,
+            reason: reasonController.text.trim(),
+          );
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Report submitted. Admin moderators will review this conversation.'),
+              backgroundColor: AppColors.primary,
+            ),
+          );
+        } catch (e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to submit report: $e')),
+          );
+        }
       }
+    } finally {
+      reasonController.dispose();
     }
   }
 
@@ -565,13 +570,18 @@ class _ChatScreenState extends State<ChatScreen> {
                       );
                     }
 
-                    // Schedule scroll to bottom on new message
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_scrollController.hasClients) {
-                        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-                      }
-                      _markRead();
-                    });
+                    // Schedule scroll to bottom only on new messages or initial load
+                    if (messages.length > _previousMessageCount) {
+                      _previousMessageCount = messages.length;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (_scrollController.hasClients) {
+                          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+                        }
+                        _markRead();
+                      });
+                    } else if (messages.length < _previousMessageCount) {
+                      _previousMessageCount = messages.length;
+                    }
 
                     final timeFormat = DateFormat('h:mm a');
 

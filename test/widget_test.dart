@@ -71,6 +71,7 @@ void main() {
 
     expect(find.text('My Posts'), findsOneWidget);
     expect(find.text('My Claims'), findsOneWidget);
+    expect(find.text('Claims to Review'), findsOneWidget);
     expect(find.text('Notifications'), findsOneWidget);
   });
 }

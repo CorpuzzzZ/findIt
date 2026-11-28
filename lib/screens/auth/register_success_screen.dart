@@ -58,7 +58,7 @@ class RegisterSuccessScreen extends StatelessWidget {
                     width: double.infinity,
                     child: ElevatedButton(
                       onPressed: () {
-                        Navigator.of(context).pushReplacementNamed('/user-shell');
+                        Navigator.of(context).pushNamedAndRemoveUntil('/user-shell', (route) => false);
                       },
                       child: const Text(
                         'Get Started',

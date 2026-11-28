@@ -45,7 +45,8 @@ class MatchModel {
     required this.createdAt,
   });
 
-  String get confidenceLabel => '$confidenceScore% Possible Match';
+  String get scoreLabel => '$confidenceScore% match';
+  String get confidenceLabel => '$scoreLabel • Possible match';
 
   factory MatchModel.fromMap(Map<String, dynamic> map, String docId) {
     return MatchModel(
@@ -64,7 +65,7 @@ class MatchModel {
       foundUserId: map['foundUserId'] as String? ?? '',
       lostIncidentDate: (map['lostIncidentDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
       foundIncidentDate: (map['foundIncidentDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      confidenceScore: (map['confidenceScore'] as num?)?.toInt() ?? 50,
+      confidenceScore: (map['confidenceScore'] as num?)?.toInt() ?? 0,
       matchReasons: (map['matchReasons'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       isDismissedByLost: map['isDismissedByLost'] as bool? ?? false,
       isDismissedByFound: map['isDismissedByFound'] as bool? ?? false,

@@ -22,14 +22,15 @@ class StorageService {
       final ref = _storage.ref().child(path);
       final metadata = SettableMetadata(contentType: contentType);
       final uploadTask = ref.putData(bytes, metadata);
-      // Bound the upload with a 4-second timeout to prevent indefinite backoff loops on web CORS errors
-      final snapshot = await uploadTask.timeout(const Duration(seconds: 4));
+      // Bound the upload with a 20-second timeout to prevent indefinite hangs
+      final snapshot = await uploadTask.timeout(const Duration(seconds: 20));
       final downloadUrl = await snapshot.ref.getDownloadURL();
       return downloadUrl;
     } catch (e) {
       debugPrint('Firebase Storage upload notice ($e). Checking fallback...');
-      if (kIsWeb || bytes.lengthInBytes <= 600 * 1024) {
-        debugPrint('Using base64 data URI fallback for web compatibility.');
+      // Only allow base64 fallback for images <= 300KB to protect against Firestore 1MB document limit
+      if (bytes.lengthInBytes <= 300 * 1024) {
+        debugPrint('Using base64 data URI fallback for compatibility.');
         return 'data:$contentType;base64,${base64Encode(bytes)}';
       }
       rethrow;
@@ -58,6 +59,32 @@ class StorageService {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final sanitizedName = file.name.replaceAll(RegExp(r'[^a-zA-Z0-9_\.]'), '_');
     final path = 'claims/$claimantId/${timestamp}_$sanitizedName';
+    final mime = file.mimeType ?? 'image/jpeg';
+    return uploadImageBytes(bytes: bytes, path: path, contentType: mime);
+  }
+
+  // Upload return evidence photo (documentation of physical handover)
+  Future<String> uploadReturnEvidencePhoto({
+    required XFile file,
+    required String claimId,
+  }) async {
+    final bytes = await file.readAsBytes();
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final sanitizedName = file.name.replaceAll(RegExp(r'[^a-zA-Z0-9_\.]'), '_');
+    final path = 'claims/$claimId/return_evidence/${timestamp}_$sanitizedName';
+    final mime = file.mimeType ?? 'image/jpeg';
+    return uploadImageBytes(bytes: bytes, path: path, contentType: mime);
+  }
+
+  // Upload turnover evidence photo (documentation of physical handover to office)
+  Future<String> uploadTurnoverEvidencePhoto({
+    required XFile file,
+    required String claimId,
+  }) async {
+    final bytes = await file.readAsBytes();
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final sanitizedName = file.name.replaceAll(RegExp(r'[^a-zA-Z0-9_\.]'), '_');
+    final path = 'claims/$claimId/turnover_evidence/${timestamp}_$sanitizedName';
     final mime = file.mimeType ?? 'image/jpeg';
     return uploadImageBytes(bytes: bytes, path: path, contentType: mime);
   }

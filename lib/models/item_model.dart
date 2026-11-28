@@ -15,6 +15,7 @@ enum ItemType {
 enum ItemStatus {
   reported,
   possibleMatch,
+  verifiedAwaitingClaim,
   claimed,
   verified,
   returned,
@@ -25,15 +26,24 @@ enum ItemStatus {
     switch (this) {
       case ItemStatus.possibleMatch:
         return 'possible_match';
+      case ItemStatus.verifiedAwaitingClaim:
+        return 'verified_awaiting_claim';
       default:
         return name;
     }
   }
 
   static ItemStatus fromString(String? status) {
-    switch (status) {
+    switch (status?.trim().toLowerCase()) {
       case 'possible_match':
+      case 'possiblematch':
+      case 'possible match':
         return ItemStatus.possibleMatch;
+      case 'verified_awaiting_claim':
+      case 'verifiedawaitingclaim':
+      case 'verified — awaiting claim':
+      case 'verified - awaiting claim':
+        return ItemStatus.verifiedAwaitingClaim;
       case 'claimed':
         return ItemStatus.claimed;
       case 'verified':
@@ -41,6 +51,8 @@ enum ItemStatus {
       case 'returned':
         return ItemStatus.returned;
       case 'closed':
+      case 'resolved':
+      case 'solved':
         return ItemStatus.closed;
       case 'flagged':
         return ItemStatus.flagged;
@@ -56,6 +68,8 @@ enum ItemStatus {
         return 'Reported';
       case ItemStatus.possibleMatch:
         return 'Possible match';
+      case ItemStatus.verifiedAwaitingClaim:
+        return 'Verified — awaiting claim';
       case ItemStatus.claimed:
         return 'Claimed';
       case ItemStatus.verified:
@@ -69,8 +83,21 @@ enum ItemStatus {
     }
   }
 
-  /// Ordered flow: Reported -> Possible match -> Claimed -> Verified -> Returned -> Closed
+  /// Ordered flow for found items:
+  /// Reported -> Possible match -> Verified — awaiting claim -> Claimed -> Verified -> Returned -> Closed
   static const List<ItemStatus> orderedFlow = [
+    ItemStatus.reported,
+    ItemStatus.possibleMatch,
+    ItemStatus.verifiedAwaitingClaim,
+    ItemStatus.claimed,
+    ItemStatus.verified,
+    ItemStatus.returned,
+    ItemStatus.closed,
+  ];
+
+  /// Ordered flow for lost items (excludes Verified — awaiting claim, which is for found items only):
+  /// Reported -> Possible match -> Claimed -> Verified -> Returned -> Closed
+  static const List<ItemStatus> lostOrderedFlow = [
     ItemStatus.reported,
     ItemStatus.possibleMatch,
     ItemStatus.claimed,
@@ -78,6 +105,9 @@ enum ItemStatus {
     ItemStatus.returned,
     ItemStatus.closed,
   ];
+
+  static List<ItemStatus> flowForType(ItemType type) =>
+      type == ItemType.lost ? lostOrderedFlow : orderedFlow;
 
   int get flowIndex => orderedFlow.indexOf(this);
 
@@ -89,12 +119,43 @@ enum ItemStatus {
     return null;
   }
 
-  /// Validates if transitioning from `this` to `target` follows the strict flow
+  ItemStatus? nextStatusForType(ItemType type) {
+    final flow = flowForType(type);
+    final idx = flow.indexOf(this);
+    if (idx >= 0 && idx < flow.length - 1) {
+      return flow[idx + 1];
+    }
+    return null;
+  }
+
+  /// Validates if transitioning from `this` to `target` follows the allowed flow
   bool canTransitionTo(ItemStatus target) {
     if (this == target) return true;
     if (target == ItemStatus.flagged) return true; // Can be flagged at any point
     if (this == ItemStatus.flagged) return true; // Flag can be cleared to resume
     if (target == ItemStatus.closed) return true; // Can be closed at any point
+
+    // Allow verifying directly from reported or possibleMatch
+    if ((this == ItemStatus.reported || this == ItemStatus.possibleMatch) &&
+        target == ItemStatus.verifiedAwaitingClaim) {
+      return true;
+    }
+
+    // Allow direct claim from reported, possibleMatch, or verifiedAwaitingClaim
+    if ((this == ItemStatus.reported ||
+            this == ItemStatus.possibleMatch ||
+            this == ItemStatus.verifiedAwaitingClaim) &&
+        target == ItemStatus.claimed) {
+      return true;
+    }
+
+    // Rollback transitions when an admin rejects a claim
+    if (this == ItemStatus.claimed &&
+        (target == ItemStatus.reported ||
+            target == ItemStatus.possibleMatch ||
+            target == ItemStatus.verifiedAwaitingClaim)) {
+      return true;
+    }
 
     final currentIndex = flowIndex;
     final targetIndex = target.flowIndex;
@@ -115,6 +176,7 @@ class ItemModel {
   final List<String> photoUrls;
   final bool isHoldingOffice; // If item is deposited at office / admin desk
   final String? privateDetails; // Confidential info used for ownership verification
+  final String? lockScreenDetails; // Confidential Electronics-only lock screen / passcode pattern
   final String? contactDetails; // Private phone/email for office communication
   final ItemStatus status;
   final bool isFlagged;
@@ -125,6 +187,9 @@ class ItemModel {
   final DateTime createdAt;
   final DateTime? updatedAt;
   final int matchedCount;
+  final String? verifiedByRole; // 'finder' or 'admin'
+  final String? verifiedById;
+  final DateTime? verifiedAt;
 
   const ItemModel({
     required this.id,
@@ -137,6 +202,7 @@ class ItemModel {
     this.photoUrls = const [],
     this.isHoldingOffice = false,
     this.privateDetails,
+    this.lockScreenDetails,
     this.contactDetails,
     this.status = ItemStatus.reported,
     this.isFlagged = false,
@@ -147,10 +213,21 @@ class ItemModel {
     required this.createdAt,
     this.updatedAt,
     this.matchedCount = 0,
+    this.verifiedByRole,
+    this.verifiedById,
+    this.verifiedAt,
   });
 
   bool get isLost => type == ItemType.lost;
   bool get isFound => type == ItemType.found;
+  bool get isFinished => status == ItemStatus.returned || status == ItemStatus.closed;
+
+  String get verifiedHolderLabel {
+    if (verifiedByRole == 'admin' || (verifiedByRole == null && isHoldingOffice)) {
+      return 'Verified by admin — at the office';
+    }
+    return 'Verified by finder';
+  }
 
   factory ItemModel.fromMap(Map<String, dynamic> map, String documentId) {
     return ItemModel(
@@ -161,11 +238,18 @@ class ItemModel {
       description: map['description'] as String? ?? '',
       location: map['location'] as String? ?? '',
       incidentDateTime: (map['incidentDateTime'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      photoUrls: (map['photoUrls'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      photoUrls: (map['photoUrls'] as List<dynamic>?)
+              ?.where((e) => e != null)
+              .map((e) => e.toString())
+              .toList() ??
+          [],
       isHoldingOffice: map['isHoldingOffice'] as bool? ?? false,
       privateDetails: map['privateDetails'] as String?,
+      lockScreenDetails: map['lockScreenDetails'] as String?,
       contactDetails: map['contactDetails'] as String?,
-      status: ItemStatus.fromString(map['status'] as String?),
+      status: ((map['isResolved'] as bool? ?? false) || (map['isSolved'] as bool? ?? false))
+          ? ItemStatus.closed
+          : ItemStatus.fromString(map['status'] as String?),
       isFlagged: map['isFlagged'] as bool? ?? (map['status'] == 'flagged'),
       flagReason: map['flagReason'] as String?,
       userId: map['userId'] as String? ?? '',
@@ -173,7 +257,10 @@ class ItemModel {
       userEmail: map['userEmail'] as String?,
       createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       updatedAt: (map['updatedAt'] as Timestamp?)?.toDate(),
-      matchedCount: map['matchedCount'] as int? ?? 0,
+      matchedCount: (map['matchedCount'] as num?)?.toInt() ?? 0,
+      verifiedByRole: map['verifiedByRole'] as String?,
+      verifiedById: map['verifiedById'] as String?,
+      verifiedAt: (map['verifiedAt'] as Timestamp?)?.toDate(),
     );
   }
 
@@ -188,6 +275,7 @@ class ItemModel {
       'photoUrls': photoUrls,
       'isHoldingOffice': isHoldingOffice,
       'privateDetails': privateDetails,
+      'lockScreenDetails': lockScreenDetails,
       'contactDetails': contactDetails,
       'status': status.toMap(),
       'isFlagged': isFlagged,
@@ -198,6 +286,9 @@ class ItemModel {
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': updatedAt != null ? Timestamp.fromDate(updatedAt!) : null,
       'matchedCount': matchedCount,
+      'verifiedByRole': verifiedByRole,
+      'verifiedById': verifiedById,
+      'verifiedAt': verifiedAt != null ? Timestamp.fromDate(verifiedAt!) : null,
     };
   }
 
@@ -212,6 +303,8 @@ class ItemModel {
     List<String>? photoUrls,
     bool? isHoldingOffice,
     String? privateDetails,
+    String? lockScreenDetails,
+    bool clearLockScreenDetails = false,
     String? contactDetails,
     ItemStatus? status,
     bool? isFlagged,
@@ -222,6 +315,9 @@ class ItemModel {
     DateTime? createdAt,
     DateTime? updatedAt,
     int? matchedCount,
+    String? verifiedByRole,
+    String? verifiedById,
+    DateTime? verifiedAt,
   }) {
     return ItemModel(
       id: id ?? this.id,
@@ -234,6 +330,7 @@ class ItemModel {
       photoUrls: photoUrls ?? this.photoUrls,
       isHoldingOffice: isHoldingOffice ?? this.isHoldingOffice,
       privateDetails: privateDetails ?? this.privateDetails,
+      lockScreenDetails: clearLockScreenDetails ? null : (lockScreenDetails ?? this.lockScreenDetails),
       contactDetails: contactDetails ?? this.contactDetails,
       status: status ?? this.status,
       isFlagged: isFlagged ?? this.isFlagged,
@@ -244,6 +341,9 @@ class ItemModel {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       matchedCount: matchedCount ?? this.matchedCount,
+      verifiedByRole: verifiedByRole ?? this.verifiedByRole,
+      verifiedById: verifiedById ?? this.verifiedById,
+      verifiedAt: verifiedAt ?? this.verifiedAt,
     );
   }
 }

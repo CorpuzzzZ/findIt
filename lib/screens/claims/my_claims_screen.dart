@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../models/claim_model.dart';
+import '../../models/item_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import 'claim_details_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/return_record_preview.dart';
 
 class MyClaimsScreen extends StatefulWidget {
   const MyClaimsScreen({super.key});
@@ -23,7 +25,7 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
   }
 
   @override
@@ -40,6 +42,8 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
         return AppColors.success;
       case ClaimStatus.rejected:
         return AppColors.danger;
+      case ClaimStatus.expired:
+        return AppColors.inactiveGrey;
     }
   }
 
@@ -51,6 +55,8 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
         return Icons.check_circle_rounded;
       case ClaimStatus.rejected:
         return Icons.cancel_rounded;
+      case ClaimStatus.expired:
+        return Icons.event_busy_rounded;
     }
   }
 
@@ -91,6 +97,7 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
             Tab(text: 'All Claims'),
             Tab(text: 'Pending Review'),
             Tab(text: 'Verified'),
+            Tab(text: 'Returned'),
             Tab(text: 'Rejected'),
           ],
         ),
@@ -98,7 +105,7 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
       body: StreamBuilder<List<ClaimModel>>(
         stream: _firestoreService.streamClaims(claimantId: user.id),
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
             return const Center(
               child: CircularProgressIndicator(),
             );
@@ -126,25 +133,35 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
 
           final allClaims = snapshot.data ?? [];
 
-          final pendingClaims = allClaims.where((c) => c.status == ClaimStatus.pending).toList();
-          final verifiedClaims = allClaims.where((c) => c.status == ClaimStatus.verified).toList();
-          final rejectedClaims = allClaims.where((c) => c.status == ClaimStatus.rejected).toList();
+          return StreamBuilder<Map<String, ItemStatus>>(
+            stream: _firestoreService.streamItemStatuses(),
+            builder: (context, statusSnap) {
+              final itemStatuses = statusSnap.data ?? const {};
+              final partitioned = ClaimModel.partitionForTabs(allClaims, itemStatuses);
 
-          return TabBarView(
-            controller: _tabController,
-            children: [
-              _buildClaimsList(allClaims, 'No claims submitted yet', Icons.assignment_outlined),
-              _buildClaimsList(pendingClaims, 'No pending claims', Icons.hourglass_empty_rounded),
-              _buildClaimsList(verifiedClaims, 'No verified claims yet', Icons.verified_outlined),
-              _buildClaimsList(rejectedClaims, 'No rejected claims', Icons.close_rounded),
-            ],
+              return TabBarView(
+                controller: _tabController,
+                children: [
+                  _buildClaimsList(allClaims, 'No claims submitted yet', Icons.assignment_outlined, itemStatuses),
+                  _buildClaimsList(partitioned.pending, 'No pending claims', Icons.hourglass_empty_rounded, itemStatuses),
+                  _buildClaimsList(partitioned.verified, 'No verified claims yet', Icons.verified_outlined, itemStatuses),
+                  _buildClaimsList(partitioned.returned, 'No returned items yet', Icons.assignment_turned_in_outlined, itemStatuses),
+                  _buildClaimsList(partitioned.rejected, 'No rejected claims', Icons.close_rounded, itemStatuses),
+                ],
+              );
+            },
           );
         },
       ),
     );
   }
 
-  Widget _buildClaimsList(List<ClaimModel> claims, String emptyMessage, IconData emptyIcon) {
+  Widget _buildClaimsList(
+    List<ClaimModel> claims,
+    String emptyMessage,
+    IconData emptyIcon,
+    Map<String, ItemStatus> itemStatuses,
+  ) {
     if (claims.isEmpty) {
       return Center(
         child: Padding(
@@ -193,6 +210,7 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
       itemCount: claims.length,
       itemBuilder: (context, index) {
         final claim = claims[index];
+        final isReturned = claim.isReturnedForStatus(itemStatuses[claim.itemId]);
         final statusColor = _getStatusColor(claim.status);
         final statusIcon = _getStatusIcon(claim.status);
 
@@ -269,9 +287,12 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
                               overflow: TextOverflow.ellipsis,
                             ),
                             const SizedBox(height: 3),
-                            Row(
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                if (claim.itemCategory.isNotEmpty) ...[
+                                if (claim.itemCategory.isNotEmpty)
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
@@ -287,8 +308,6 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 6),
-                                ],
                                 Text(
                                   dateFormat.format(claim.createdAt),
                                   style: const TextStyle(
@@ -345,8 +364,11 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
                     const SizedBox(height: AppSpacing.sm),
                   ],
 
-                  // Handover preview if verified
-                  if (claim.status == ClaimStatus.verified) ...[
+                  // Return record (if returned) or Handover preview (if verified)
+                  if (isReturned) ...[
+                    ReturnRecordPreview(claim: claim),
+                    const SizedBox(height: 6),
+                  ] else if (claim.status == ClaimStatus.verified) ...[
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                       decoration: BoxDecoration(
@@ -361,8 +383,8 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
                           Expanded(
                             child: Text(
                               claim.handoverLocation != null && claim.handoverLocation!.isNotEmpty
-                                  ? 'Handover set at: ${claim.handoverLocation}'
-                                  : 'Claim verified! Tap to check handover coordination.',
+                                  ? '${claim.handoverAttemptLabel} • ${claim.handoverLocation}'
+                                  : '${claim.handoverAttemptLabel} • Tap to check handover.',
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -419,16 +441,20 @@ class _MyClaimsScreenState extends State<MyClaimsScreen> with SingleTickerProvid
                         color: AppColors.inactiveGrey,
                       ),
                       const SizedBox(width: 4),
-                      Text(
-                        claim.proofPhotoUrls.isNotEmpty
-                            ? '${claim.proofPhotoUrls.length} proof photo${claim.proofPhotoUrls.length > 1 ? 's' : ''} attached'
-                            : 'Private evidence attached',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.inactiveGrey,
+                      Expanded(
+                        child: Text(
+                          claim.proofPhotoUrls.isNotEmpty
+                              ? '${claim.proofPhotoUrls.length} proof photo${claim.proofPhotoUrls.length > 1 ? 's' : ''} attached'
+                              : 'Private evidence attached',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.inactiveGrey,
+                          ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       const Text(
                         'View details',
                         style: TextStyle(

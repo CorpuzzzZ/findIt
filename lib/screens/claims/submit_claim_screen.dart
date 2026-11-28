@@ -14,10 +14,14 @@ import '../../widgets/app_image.dart';
 
 class SubmitClaimScreen extends StatefulWidget {
   final ItemModel item;
+  final FirestoreService? firestoreService;
+  final StorageService? storageService;
 
   const SubmitClaimScreen({
     super.key,
     required this.item,
+    this.firestoreService,
+    this.storageService,
   });
 
   @override
@@ -26,8 +30,8 @@ class SubmitClaimScreen extends StatefulWidget {
 
 class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
   final _formKey = GlobalKey<FormState>();
-  final FirestoreService _firestoreService = FirestoreService();
-  final StorageService _storageService = StorageService();
+  late final FirestoreService _firestoreService = widget.firestoreService ?? FirestoreService();
+  late final StorageService _storageService = widget.storageService ?? StorageService();
   final ImagePicker _picker = ImagePicker();
 
   final TextEditingController _descriptionController = TextEditingController();
@@ -38,6 +42,7 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
   final TextEditingController _contactController = TextEditingController();
 
   final List<XFile> _selectedProofPhotos = [];
+  final List<Uint8List> _selectedProofPhotoBytes = [];
   bool _isSubmitting = false;
   String _uploadStatus = '';
 
@@ -61,9 +66,13 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
         imageQuality: 85,
       );
       if (picked != null) {
-        setState(() {
-          _selectedProofPhotos.add(picked);
-        });
+        final bytes = await picked.readAsBytes();
+        if (mounted) {
+          setState(() {
+            _selectedProofPhotos.add(picked);
+            _selectedProofPhotoBytes.add(bytes);
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -77,6 +86,9 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
   void _removePhoto(int index) {
     setState(() {
       _selectedProofPhotos.removeAt(index);
+      if (index < _selectedProofPhotoBytes.length) {
+        _selectedProofPhotoBytes.removeAt(index);
+      }
     });
   }
 
@@ -138,7 +150,10 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
         marksOrScratches: _marksController.text.trim().isNotEmpty ? _marksController.text.trim() : null,
         brandOrColorDetails: _brandSpecsController.text.trim().isNotEmpty ? _brandSpecsController.text.trim() : null,
         contentsInside: _contentsController.text.trim().isNotEmpty ? _contentsController.text.trim() : null,
-        lockCodeOrPasscode: _passcodeController.text.trim().isNotEmpty ? _passcodeController.text.trim() : null,
+        lockCodeOrPasscode: (widget.item.category.trim().toLowerCase() == 'electronics' &&
+                _passcodeController.text.trim().isNotEmpty)
+            ? _passcodeController.text.trim()
+            : null,
         proofPhotoUrls: uploadedProofUrls,
         status: ClaimStatus.pending,
         createdAt: DateTime.now(),
@@ -179,16 +194,18 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.surfaceWhite,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.textHeading),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          backgroundColor: AppColors.surfaceWhite,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.textHeading),
+            onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+          ),
         title: const Text(
           'Submit Ownership Claim',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textHeading),
@@ -370,18 +387,20 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
                 ),
                 const SizedBox(height: AppSpacing.md),
 
-                // Passcode / Wallpaper (for devices)
-                _buildFieldLabel(
-                  'Lock Screen Wallpaper or Passcode Pattern',
-                  'Applicable for phones, tablets, or laptops',
-                ),
-                TextFormField(
-                  controller: _passcodeController,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Lock screen is a photo of a golden retriever dog',
+                // Passcode / Wallpaper (for Electronics devices only)
+                if (widget.item.category.trim().toLowerCase() == 'electronics') ...[
+                  _buildFieldLabel(
+                    'Lock Screen Wallpaper or Passcode Pattern',
+                    'Applicable for phones, tablets, or laptops',
                   ),
-                ),
-                const SizedBox(height: AppSpacing.md),
+                  TextFormField(
+                    controller: _passcodeController,
+                    decoration: const InputDecoration(
+                      hintText: 'e.g. Lock screen is a photo of a golden retriever dog',
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
 
                 // Contact for Handover
                 _buildFieldLabel(
@@ -459,15 +478,9 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
                                   width: 90,
                                   height: 90,
                                   color: AppColors.surfaceVariant,
-                                  child: FutureBuilder<Uint8List>(
-                                    future: _selectedProofPhotos[idx].readAsBytes(),
-                                    builder: (_, snap) {
-                                      if (snap.hasData) {
-                                        return Image.memory(snap.data!, fit: BoxFit.cover);
-                                      }
-                                      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-                                    },
-                                  ),
+                                  child: idx < _selectedProofPhotoBytes.length
+                                      ? Image.memory(_selectedProofPhotoBytes[idx], fit: BoxFit.cover)
+                                      : const SizedBox.shrink(),
                                 ),
                               ),
                               Positioned(
@@ -520,6 +533,7 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 

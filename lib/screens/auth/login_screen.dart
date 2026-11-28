@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
@@ -35,10 +36,17 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     final authProvider = context.read<AuthProvider>();
-    final error = await authProvider.signIn(
-      email: _emailController.text.trim(),
-      password: _passwordController.text,
-    );
+    String? error;
+    try {
+      error = await authProvider.signIn(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+    } on FirebaseAuthException catch (e) {
+      error = AuthProvider.mapFirebaseError(e.code);
+    } catch (e) {
+      error = AuthProvider.mapFirebaseError(AuthProvider.extractErrorCode(e.toString()));
+    }
 
     if (!mounted) return;
 

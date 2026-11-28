@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import '../../models/item_model.dart';
+import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
@@ -10,6 +12,17 @@ import '../../widgets/app_image.dart';
 
 class UserHomePlaceholder extends StatefulWidget {
   const UserHomePlaceholder({super.key});
+
+  /// Home feed shows only open posts made by other users.
+  static bool shouldShowInHomeFeed(ItemModel item, String? currentUserId) {
+    if (item.isFinished) return false;
+    if (currentUserId != null &&
+        currentUserId.isNotEmpty &&
+        item.userId == currentUserId) {
+      return false;
+    }
+    return true;
+  }
 
   @override
   State<UserHomePlaceholder> createState() => _UserHomePlaceholderState();
@@ -64,6 +77,8 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
         return AppColors.primary;
       case ItemStatus.possibleMatch:
         return const Color(0xFF7048E8);
+      case ItemStatus.verifiedAwaitingClaim:
+        return const Color(0xFF0D9488);
       case ItemStatus.claimed:
         return AppColors.warning;
       case ItemStatus.verified:
@@ -97,10 +112,14 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
     });
   }
 
-  List<ItemModel> _filterItems(List<ItemModel> items) {
+  List<ItemModel> _filterItems(List<ItemModel> items, {String? currentUserId}) {
     final now = DateTime.now();
 
     return items.where((item) {
+      // Home feed shows only open posts from other users
+      if (!UserHomePlaceholder.shouldShowInHomeFeed(item, currentUserId)) {
+        return false;
+      }
       // Type filter
       if (_selectedType != null && item.type != _selectedType) {
         return false;
@@ -517,8 +536,9 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
                 );
               }
 
+              final currentUserId = context.watch<AuthProvider>().currentUser?.id;
               final allItems = snapshot.data ?? [];
-              final filteredItems = _filterItems(allItems);
+              final filteredItems = _filterItems(allItems, currentUserId: currentUserId);
 
               if (filteredItems.isEmpty) {
                 return Center(
@@ -704,7 +724,10 @@ class _ItemFeedCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Badges
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -724,7 +747,6 @@ class _ItemFeedCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
@@ -740,8 +762,7 @@ class _ItemFeedCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (item.matchedCount > 0) ...[
-                        const SizedBox(width: 6),
+                      if (item.matchedCount > 0)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                           decoration: BoxDecoration(
@@ -760,11 +781,8 @@ class _ItemFeedCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                      ],
-                      if (item.isHoldingOffice) ...[
-                        const SizedBox(width: 4),
+                      if (item.isHoldingOffice)
                         const Icon(Icons.business_center_rounded, size: 12, color: AppColors.primary),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -785,6 +803,8 @@ class _ItemFeedCard extends StatelessWidget {
                   // Category
                   Text(
                     item.category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                   ),
                   const SizedBox(height: 4),

@@ -71,6 +71,110 @@ class FirestoreService {
     });
   }
 
+  /// Stream verified found items waiting for their owner to claim them
+  Stream<List<ItemModel>> streamVerifiedAwaitingClaimItems() {
+    return _itemsCollection.snapshots().map((snapshot) {
+      final items = snapshot.docs
+          .map((doc) => ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id))
+          .where((item) =>
+              item.isFound &&
+              !item.isFlagged &&
+              !item.isFinished &&
+              item.status == ItemStatus.verifiedAwaitingClaim)
+          .toList();
+      items.sort((a, b) {
+        final dateA = a.verifiedAt ?? a.updatedAt ?? a.createdAt;
+        final dateB = b.verifiedAt ?? b.updatedAt ?? b.createdAt;
+        return dateB.compareTo(dateA);
+      });
+      return items;
+    });
+  }
+
+  /// Verify a found item so it appears in the Ready to claim tab
+  Future<void> verifyFoundItem(
+    String itemId, {
+    required String verifiedByRole,
+    required String verifiedById,
+    bool atOffice = false,
+  }) async {
+    final doc = await _itemsCollection.doc(itemId).get();
+    if (!doc.exists || doc.data() == null) {
+      throw Exception('Item does not exist');
+    }
+
+    final currentItem = ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+    if (!currentItem.isFound) {
+      throw Exception('Only found items can be verified as ready to claim.');
+    }
+    if (currentItem.isFlagged || currentItem.status == ItemStatus.flagged) {
+      throw Exception('Flagged items cannot be verified.');
+    }
+    if (currentItem.status != ItemStatus.reported &&
+        currentItem.status != ItemStatus.possibleMatch) {
+      throw Exception('Item is already "${currentItem.status.displayName}".');
+    }
+
+    final updateData = <String, dynamic>{
+      'status': ItemStatus.verifiedAwaitingClaim.toMap(),
+      'verifiedByRole': verifiedByRole,
+      'verifiedById': verifiedById,
+      'verifiedAt': Timestamp.now(),
+      'updatedAt': Timestamp.now(),
+    };
+    if (atOffice) {
+      updateData['isHoldingOffice'] = true;
+    }
+
+    await _itemsCollection.doc(itemId).update(updateData);
+
+    // Notify lost-item owners whose match just moved to Ready to claim
+    try {
+      final matchesSnap = await _firestore
+          .collection('matches')
+          .where('foundItemId', isEqualTo: itemId)
+          .get();
+      final notifiedUsers = <String>{};
+      for (final matchDoc in matchesSnap.docs) {
+        final mData = matchDoc.data();
+        final lostUserId = mData['lostUserId'] as String? ?? '';
+        final score = (mData['confidenceScore'] as num?)?.toInt() ?? 0;
+        final dismissedByLost = mData['isDismissedByLost'] as bool? ?? false;
+        if (score >= 80 &&
+            !dismissedByLost &&
+            lostUserId.isNotEmpty &&
+            lostUserId != verifiedById &&
+            notifiedUsers.add(lostUserId)) {
+          await createNotification(
+            userId: lostUserId,
+            title: 'Match Verified — Ready to Claim!',
+            body: 'Your matched item "${currentItem.title}" has been verified and moved to Ready to claim.',
+            type: NotificationType.match,
+            referenceId: matchDoc.id,
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Stream item statuses keyed by itemId for reactive tab filtering.
+  Stream<Map<String, ItemStatus>> streamItemStatuses() {
+    return _itemsCollection.snapshots().map((snapshot) {
+      final statuses = <String, ItemStatus>{};
+      for (final doc in snapshot.docs) {
+        final data = doc.data() as Map<String, dynamic>?;
+        if (data != null) {
+          final isSolved = (data['isResolved'] as bool? ?? false) ||
+              (data['isSolved'] as bool? ?? false);
+          statuses[doc.id] = isSolved
+              ? ItemStatus.closed
+              : ItemStatus.fromString(data['status'] as String?);
+        }
+      }
+      return statuses;
+    });
+  }
+
   /// Stream a user's own items (includes their private details so they can manage their post)
   Stream<List<ItemModel>> streamUserOwnItems(String userId) {
     return _itemsCollection
@@ -91,6 +195,13 @@ class FirestoreService {
     return docRef.id;
   }
 
+  /// Update an existing item report
+  Future<void> updateItem(ItemModel item) async {
+    final data = item.toMap();
+    data['updatedAt'] = Timestamp.now();
+    await _itemsCollection.doc(item.id).update(data);
+  }
+
   /// Update item status following the strict ordered flow:
   /// Reported -> Possible match -> Claimed -> Verified -> Returned -> Closed
   Future<void> updateItemStatus(String itemId, ItemStatus targetStatus, {bool enforceFlow = true}) async {
@@ -100,6 +211,18 @@ class FirestoreService {
     }
 
     final currentItem = ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+
+    if (targetStatus == ItemStatus.verifiedAwaitingClaim) {
+      throw Exception(
+        'An item can only reach "Verified — awaiting claim" by completing the Verify Found Item action.',
+      );
+    }
+
+    if (targetStatus == ItemStatus.closed && currentItem.status != ItemStatus.returned) {
+      throw Exception(
+        'An item can only become "Closed" after completing the return or resolution flow.',
+      );
+    }
 
     if (enforceFlow && !currentItem.status.canTransitionTo(targetStatus)) {
       throw Exception(
@@ -112,6 +235,21 @@ class FirestoreService {
       'status': targetStatus.toMap(),
       'updatedAt': Timestamp.now(),
     });
+
+    // When an item becomes Returned or Closed, remove all its matches from Possible matches
+    if (targetStatus == ItemStatus.returned || targetStatus == ItemStatus.closed) {
+      try {
+        final matchesCol = _firestore.collection('matches');
+        final lostMatches = await matchesCol.where('lostItemId', isEqualTo: itemId).get();
+        for (final mDoc in lostMatches.docs) {
+          await mDoc.reference.delete();
+        }
+        final foundMatches = await matchesCol.where('foundItemId', isEqualTo: itemId).get();
+        for (final mDoc in foundMatches.docs) {
+          await mDoc.reference.delete();
+        }
+      } catch (_) {}
+    }
 
     if (targetStatus == ItemStatus.returned) {
       try {
@@ -132,12 +270,14 @@ class FirestoreService {
     if (!doc.exists || doc.data() == null) return null;
 
     final currentItem = ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
-    final next = currentItem.status.nextStatus;
-    if (next != null) {
-      await updateItemStatus(itemId, next, enforceFlow: true);
-      return next;
+    final next = currentItem.status.nextStatusForType(currentItem.type);
+    if (next == null ||
+        next == ItemStatus.verifiedAwaitingClaim ||
+        next == ItemStatus.closed) {
+      return null;
     }
-    return null;
+    await updateItemStatus(itemId, next, enforceFlow: true);
+    return next;
   }
 
   /// Get item by ID
@@ -225,28 +365,29 @@ class FirestoreService {
     bool? isHoldingOffice,
     ClaimStatus? status,
   }) {
-    return _claimsCollection.snapshots().map((snapshot) {
+    Query query = _claimsCollection;
+    if (claimantId != null) {
+      query = query.where('claimantId', isEqualTo: claimantId);
+    }
+    if (finderUserId != null) {
+      query = query.where('finderUserId', isEqualTo: finderUserId);
+    }
+    if (itemId != null) {
+      query = query.where('itemId', isEqualTo: itemId);
+    }
+    if (isHoldingOffice != null) {
+      query = query.where('isHoldingOffice', isEqualTo: isHoldingOffice);
+    }
+    if (status != null) {
+      query = query.where('status', isEqualTo: status.toMap());
+    }
+
+    return query.snapshots().map((snapshot) {
       var claims = snapshot.docs.map((doc) {
         return ClaimModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
       }).toList();
 
       claims.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-      if (claimantId != null) {
-        claims = claims.where((c) => c.claimantId == claimantId).toList();
-      }
-      if (finderUserId != null) {
-        claims = claims.where((c) => c.finderUserId == finderUserId).toList();
-      }
-      if (itemId != null) {
-        claims = claims.where((c) => c.itemId == itemId).toList();
-      }
-      if (isHoldingOffice != null) {
-        claims = claims.where((c) => c.isHoldingOffice == isHoldingOffice).toList();
-      }
-      if (status != null) {
-        claims = claims.where((c) => c.status == status).toList();
-      }
 
       return claims;
     });
@@ -270,7 +411,9 @@ class FirestoreService {
       if (itemDoc.exists && itemDoc.data() != null) {
         final data = itemDoc.data() as Map<String, dynamic>;
         final currentStatus = ItemStatus.fromString(data['status'] as String?);
-        if (currentStatus == ItemStatus.reported || currentStatus == ItemStatus.possibleMatch) {
+        if (currentStatus == ItemStatus.reported ||
+            currentStatus == ItemStatus.possibleMatch ||
+            currentStatus == ItemStatus.verifiedAwaitingClaim) {
           await _itemsCollection.doc(claim.itemId).update({
             'status': ItemStatus.claimed.toMap(),
             'updatedAt': Timestamp.now(),
@@ -377,6 +520,283 @@ class FirestoreService {
     } catch (_) {}
   }
 
+  Future<ClaimModel?> getClaimById(String claimId) async {
+    final doc = await _claimsCollection.doc(claimId).get();
+    if (doc.exists && doc.data() != null) {
+      return ClaimModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+    }
+    return null;
+  }
+
+  /// Marks the claimed item as Returned and automatically closes the case.
+  /// Requires a return evidence photo URL for documentation.
+  Future<void> markItemReturnedFromClaim(
+    ClaimModel claim, {
+    required String returnEvidencePhotoUrl,
+  }) async {
+    if (returnEvidencePhotoUrl.trim().isEmpty) {
+      throw Exception('Return evidence photo is required to mark an item as Returned.');
+    }
+
+    await _claimsCollection.doc(claim.id).update({
+      'returnEvidencePhotoUrl': returnEvidencePhotoUrl,
+      'returnedAt': Timestamp.now(),
+      'updatedAt': Timestamp.now(),
+    });
+
+    await updateItemStatus(claim.itemId, ItemStatus.returned, enforceFlow: false);
+    await updateItemStatus(claim.itemId, ItemStatus.closed, enforceFlow: true);
+
+    try {
+      await createNotification(
+        userId: claim.claimantId,
+        title: 'Item Marked as Returned',
+        body: '"${claim.itemTitle}" has been marked as returned and the case is now closed.',
+        type: NotificationType.handover,
+        referenceId: claim.id,
+      );
+    } catch (_) {}
+  }
+
+  /// Marks the current handover attempt as missed ("Owner did not show").
+  /// - If attempts remain (< 3), schedules the next handover and notifies both sides.
+  /// - If all 3 attempts are missed, expires the claim, re-opens the item for a new claim,
+  ///   and notifies both sides.
+  Future<int> markHandoverMissed(
+    ClaimModel claim, {
+    required String reason,
+    required String nextLocation,
+    DateTime? nextDateTime,
+  }) async {
+    final trimmedReason = reason.trim();
+    if (trimmedReason.isEmpty) {
+      throw Exception('Please provide a reason for the missed handover attempt.');
+    }
+
+    final doc = await _claimsCollection.doc(claim.id).get();
+    final existingData = doc.exists && doc.data() != null
+        ? doc.data() as Map<String, dynamic>
+        : null;
+    final currentMissed = existingData != null
+        ? ((existingData['missedHandoverCount'] as num?)?.toInt() ??
+            claim.missedHandoverCount)
+        : claim.missedHandoverCount;
+    final existingHistory = existingData != null
+        ? ((existingData['handoverHistory'] as List<dynamic>?)
+                ?.whereType<Map<String, dynamic>>()
+                .toList() ??
+            claim.handoverHistory.map((h) => h.toMap()).toList())
+        : claim.handoverHistory.map((h) => h.toMap()).toList();
+
+    final attemptRecord = HandoverAttemptRecord(
+      attemptNumber: currentMissed + 1,
+      location: claim.handoverLocation,
+      scheduledTime: claim.handoverDateTime,
+      outcome: 'Missed',
+      reason: trimmedReason,
+      recordedAt: DateTime.now(),
+    );
+    final updatedHistory = [...existingHistory, attemptRecord.toMap()];
+
+    final newMissed = currentMissed + 1;
+
+    if (newMissed < ClaimModel.maxHandoverAttempts) {
+      await _claimsCollection.doc(claim.id).update({
+        'missedHandoverCount': newMissed,
+        'handoverHistory': updatedHistory,
+        'handoverLocation': nextLocation,
+        'handoverDateTime':
+            nextDateTime != null ? Timestamp.fromDate(nextDateTime) : null,
+        'updatedAt': Timestamp.now(),
+      });
+
+      final remaining = ClaimModel.maxHandoverAttempts - newMissed;
+      final remainingText =
+          '$remaining attempt${remaining == 1 ? '' : 's'} remaining';
+
+      try {
+        await createNotification(
+          userId: claim.claimantId,
+          title: 'Handover Attempt Missed',
+          body:
+              'Handover attempt ${currentMissed + 1} for "${claim.itemTitle}" was missed ($trimmedReason). $remainingText. Next handover: $nextLocation.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+        if (claim.finderUserId.isNotEmpty &&
+            claim.finderUserId != claim.claimantId) {
+          await createNotification(
+            userId: claim.finderUserId,
+            title: 'Handover Attempt Marked Missed',
+            body:
+                'Handover attempt ${currentMissed + 1} of ${ClaimModel.maxHandoverAttempts} for "${claim.itemTitle}" was missed ($trimmedReason). $remainingText.',
+            type: NotificationType.claim,
+            referenceId: claim.id,
+          );
+        }
+      } catch (_) {}
+    } else {
+      await _claimsCollection.doc(claim.id).update({
+        'missedHandoverCount': newMissed,
+        'handoverHistory': updatedHistory,
+        'status': ClaimStatus.expired.toMap(),
+        'updatedAt': Timestamp.now(),
+      });
+
+      // Re-open the item so the owner can submit a new claim (match returns to Possible matches)
+      try {
+        await _itemsCollection.doc(claim.itemId).update({
+          'status': ItemStatus.possibleMatch.toMap(),
+          'updatedAt': Timestamp.now(),
+        });
+      } catch (_) {}
+
+      try {
+        await createNotification(
+          userId: claim.claimantId,
+          title: 'All 3 Handover Attempts Used Up',
+          body:
+              'All 3 handover attempts for "${claim.itemTitle}" were missed. This claim has ended — you can submit a new claim from Matches.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+        if (claim.finderUserId.isNotEmpty &&
+            claim.finderUserId != claim.claimantId) {
+          await createNotification(
+            userId: claim.finderUserId,
+            title: 'All 3 Handover Attempts Used Up',
+            body:
+                'All 3 handover attempts for "${claim.itemTitle}" were missed. Choose to keep holding the item or turn it over to the office.',
+            type: NotificationType.claim,
+            referenceId: claim.id,
+          );
+        }
+      } catch (_) {}
+    }
+
+    return newMissed;
+  }
+
+  /// Finder chooses to keep holding the item after 3 missed handover attempts.
+  Future<void> chooseKeepHoldingAfterExpiry(ClaimModel claim) async {
+    await _claimsCollection.doc(claim.id).update({
+      'postExpiryCustody': 'kept_by_finder',
+      'updatedAt': Timestamp.now(),
+    });
+  }
+
+  /// Stage 1: Finder requests to turn the item over to the office after 3 missed attempts.
+  /// Admin must accept before the finder can bring the item and upload turnover evidence.
+  Future<void> requestTurnoverToOffice(
+    ClaimModel claim, {
+    required String finderName,
+  }) async {
+    await _claimsCollection.doc(claim.id).update({
+      'turnoverStatus': TurnoverStatus.requested.toMap(),
+      'turnoverRequestedAt': Timestamp.now(),
+      'updatedAt': Timestamp.now(),
+    });
+
+    try {
+      final adminsSnap =
+          await _usersCollection.where('role', isEqualTo: 'admin').get();
+      for (final adminDoc in adminsSnap.docs) {
+        await createNotification(
+          userId: adminDoc.id,
+          title: 'Turnover Request to Office',
+          body:
+              '$finderName requested to turn over "${claim.itemTitle}" to the office after 3 missed handover attempts.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Stage 2a: Admin accepts the turnover request so the finder can bring the item.
+  Future<void> acceptTurnoverRequest(ClaimModel claim) async {
+    await _claimsCollection.doc(claim.id).update({
+      'turnoverStatus': TurnoverStatus.accepted.toMap(),
+      'turnoverAcceptedAt': Timestamp.now(),
+      'updatedAt': Timestamp.now(),
+    });
+
+    if (claim.finderUserId.isNotEmpty) {
+      try {
+        await createNotification(
+          userId: claim.finderUserId,
+          title: 'Turnover Request Accepted',
+          body:
+              'The office accepted your turnover request for "${claim.itemTitle}". Bring the item to the office and upload your turnover evidence photo.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Stage 2b: Admin declines the turnover request; turnover is cancelled and finder keeps holding.
+  Future<void> declineTurnoverRequest(ClaimModel claim) async {
+    await _claimsCollection.doc(claim.id).update({
+      'turnoverStatus': TurnoverStatus.declined.toMap(),
+      'postExpiryCustody': 'kept_by_finder',
+      'updatedAt': Timestamp.now(),
+    });
+
+    if (claim.finderUserId.isNotEmpty) {
+      try {
+        await createNotification(
+          userId: claim.finderUserId,
+          title: 'Turnover Request Declined',
+          body:
+              'The office declined the turnover request for "${claim.itemTitle}". You remain the holder of the item.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Stages 3 & 4: Finder attaches turnover evidence photo and completes turnover.
+  /// Custody passes to the office admin for all future claims on this item.
+  Future<void> completeTurnoverToOffice(
+    ClaimModel claim, {
+    required String turnoverEvidencePhotoUrl,
+    required String finderName,
+  }) async {
+    if (turnoverEvidencePhotoUrl.trim().isEmpty) {
+      throw Exception('Turnover evidence photo is required to complete turnover.');
+    }
+
+    await _claimsCollection.doc(claim.id).update({
+      'turnoverStatus': TurnoverStatus.completed.toMap(),
+      'turnoverEvidencePhotoUrl': turnoverEvidencePhotoUrl,
+      'turnoverCompletedAt': Timestamp.now(),
+      'postExpiryCustody': 'turned_over_to_office',
+      'updatedAt': Timestamp.now(),
+    });
+
+    await _itemsCollection.doc(claim.itemId).update({
+      'isHoldingOffice': true,
+      'updatedAt': Timestamp.now(),
+    });
+
+    try {
+      final adminsSnap =
+          await _usersCollection.where('role', isEqualTo: 'admin').get();
+      for (final adminDoc in adminsSnap.docs) {
+        await createNotification(
+          userId: adminDoc.id,
+          title: 'Item Turned Over to Office',
+          body:
+              '$finderName completed the turnover of "${claim.itemTitle}" to the office with evidence. Future claims will be reviewed by the office.',
+          type: NotificationType.claim,
+          referenceId: claim.id,
+        );
+      }
+    } catch (_) {}
+  }
+
   // ==================== NOTIFICATIONS ====================
 
   Stream<List<NotificationModel>> streamUserNotifications(String userId) {
@@ -463,6 +883,7 @@ class FirestoreService {
       final list = snapshot.docs.map((doc) {
         final data = doc.data() as Map<String, dynamic>;
         data.remove('privateDetails');
+        data.remove('lockScreenDetails');
         return ItemModel.fromMap(data, doc.id);
       }).toList();
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -643,11 +1064,17 @@ class FirestoreService {
           .get();
 
       if (unreadMessages.docs.isNotEmpty) {
-        final batch = _firestore.batch();
-        for (final doc in unreadMessages.docs) {
-          batch.update(doc.reference, {'isRead': true});
+        final docs = unreadMessages.docs;
+        const chunkSize = 450;
+        for (var i = 0; i < docs.length; i += chunkSize) {
+          final end = (i + chunkSize < docs.length) ? i + chunkSize : docs.length;
+          final chunk = docs.sublist(i, end);
+          final batch = _firestore.batch();
+          for (final doc in chunk) {
+            batch.update(doc.reference, {'isRead': true});
+          }
+          await batch.commit();
         }
-        await batch.commit();
       }
     } catch (_) {
       // Best-effort read receipt update
@@ -756,6 +1183,19 @@ class FirestoreService {
     String? referenceId,
   }) async {
     try {
+      if (type == NotificationType.match && referenceId != null && referenceId.isNotEmpty) {
+        // Prevent sending duplicate notifications for the same match to the same user
+        final existing = await _notificationsCollection
+            .where('userId', isEqualTo: userId)
+            .where('type', isEqualTo: type.toMap())
+            .where('referenceId', isEqualTo: referenceId)
+            .limit(1)
+            .get();
+        if (existing.docs.isNotEmpty) {
+          return;
+        }
+      }
+
       final notif = NotificationModel(
         id: '',
         userId: userId,
@@ -776,10 +1216,16 @@ class FirestoreService {
         .where('isRead', isEqualTo: false)
         .get();
     if (snapshot.docs.isEmpty) return;
-    final batch = _firestore.batch();
-    for (final doc in snapshot.docs) {
-      batch.update(doc.reference, {'isRead': true});
+    final docs = snapshot.docs;
+    const chunkSize = 450;
+    for (var i = 0; i < docs.length; i += chunkSize) {
+      final end = (i + chunkSize < docs.length) ? i + chunkSize : docs.length;
+      final chunk = docs.sublist(i, end);
+      final batch = _firestore.batch();
+      for (final doc in chunk) {
+        batch.update(doc.reference, {'isRead': true});
+      }
+      await batch.commit();
     }
-    await batch.commit();
   }
 }

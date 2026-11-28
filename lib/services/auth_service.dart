@@ -101,7 +101,8 @@ class AuthService {
         middleName: middleName?.trim(),
         lastName: lastName.trim(),
         schoolOrCommunityId: schoolOrCommunityId.trim(),
-        role: role,
+        // Always force standard user role on client registration to prevent privilege escalation
+        role: UserRole.user,
         createdAt: DateTime.now(),
         lastLoginAt: DateTime.now(),
       );

@@ -1,8 +1,12 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../models/claim_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../claims/claims_to_review_screen.dart';
 import '../claims/my_claims_screen.dart';
 import 'my_posts_screen.dart';
 
@@ -121,6 +125,23 @@ class UserProfilePlaceholder extends StatelessWidget {
                   },
                 ),
                 const Divider(height: 1),
+                if (user != null && Firebase.apps.isNotEmpty)
+                  StreamBuilder<List<ClaimModel>>(
+                    stream: FirestoreService().streamClaims(finderUserId: user.id),
+                    builder: (context, snapshot) {
+                      final pendingCount = (snapshot.data ?? const [])
+                          .where((c) =>
+                              (c.status == ClaimStatus.pending &&
+                                  c.returnedAt == null &&
+                                  !c.isHoldingOffice) ||
+                              c.isAwaitingFinderDecision)
+                          .length;
+                      return _buildClaimsToReviewTile(context, pendingCount);
+                    },
+                  )
+                else
+                  _buildClaimsToReviewTile(context, 0),
+                const Divider(height: 1),
                 ListTile(
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -146,7 +167,7 @@ class UserProfilePlaceholder extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: () {
               authProvider.signOut();
-              Navigator.of(context).pushReplacementNamed('/login');
+              Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
             },
             icon: const Icon(Icons.logout_rounded, color: AppColors.danger),
             label: const Text('Log Out', style: TextStyle(color: AppColors.danger)),
@@ -157,6 +178,50 @@ class UserProfilePlaceholder extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildClaimsToReviewTile(BuildContext context, int pendingCount) {
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        ),
+        child: const Icon(Icons.rate_review_outlined, color: Color(0xFF0D9488), size: 20),
+      ),
+      title: const Text('Claims to Review', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+      subtitle: const Text('Verify claims on items you found', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (pendingCount > 0) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.warning,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$pendingCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          const Icon(Icons.chevron_right_rounded, color: AppColors.inactiveGrey),
+        ],
+      ),
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const ClaimsToReviewScreen()),
+        );
+      },
     );
   }
 }

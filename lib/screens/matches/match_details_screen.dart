@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import '../../models/claim_model.dart';
 import '../../models/match_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
@@ -11,6 +12,7 @@ import '../claims/submit_claim_screen.dart';
 import '../chat/chat_screen.dart';
 import '../items/item_details_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/claim_status_banner.dart';
 
 class MatchDetailsScreen extends StatefulWidget {
   final MatchModel match;
@@ -29,6 +31,16 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
   final FirestoreService _firestoreService = FirestoreService();
   bool _isDismissing = false;
   bool _isClaiming = false;
+  String? _claimsStreamUserId;
+  Stream<List<ClaimModel>>? _userClaimsStream;
+
+  Stream<List<ClaimModel>> _getUserClaimsStream(String userId) {
+    if (_claimsStreamUserId != userId || _userClaimsStream == null) {
+      _claimsStreamUserId = userId;
+      _userClaimsStream = _firestoreService.streamClaims(claimantId: userId);
+    }
+    return _userClaimsStream!;
+  }
 
   Future<void> _handleClaimItem() async {
     setState(() => _isClaiming = true);
@@ -228,38 +240,76 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
                 borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                 border: Border.all(color: AppColors.borderLight),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: AppColors.primarySurface,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.auto_awesome_rounded, color: AppColors.primary, size: 28),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.match.confidenceLabel,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.primary,
+                  Row(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySurface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            '${widget.match.confidenceScore}%',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        const Text(
-                          'Rule-based correlation between community reports',
-                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${widget.match.confidenceScore}% Match',
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textHeading,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.warning.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                'Possible match (Unverified)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  const Divider(height: 1),
+                  const SizedBox(height: AppSpacing.sm),
+                  const Text(
+                    'Similarity Breakdown',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textHeading,
                     ),
                   ),
+                  const SizedBox(height: AppSpacing.xs),
+                  _buildSimilarityBreakdown(),
                 ],
               ),
             ),
@@ -326,12 +376,31 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   ...widget.match.matchReasons.map((reason) {
+                    final lower = reason.toLowerCase();
+                    IconData icon = Icons.check_circle_outline_rounded;
+                    Color color = AppColors.success;
+                    if (lower.contains('photo') || lower.contains('visual') || lower.contains('image')) {
+                      icon = Icons.photo_camera_outlined;
+                      color = AppColors.primary;
+                    } else if (lower.contains('keyword') || lower.contains('title') || lower.contains('description') || lower.contains('overlap')) {
+                      icon = Icons.text_snippet_outlined;
+                      color = const Color(0xFF0284C7);
+                    } else if (lower.contains('category')) {
+                      icon = Icons.category_outlined;
+                      color = const Color(0xFF7048E8);
+                    } else if (lower.contains('location')) {
+                      icon = Icons.place_outlined;
+                      color = const Color(0xFFD97706);
+                    } else if (lower.contains('date') || lower.contains('hour') || lower.contains('day')) {
+                      icon = Icons.calendar_today_outlined;
+                      color = const Color(0xFF059669);
+                    }
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.check_circle_outline_rounded, color: AppColors.success, size: 16),
+                          Icon(icon, color: color, size: 16),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -349,20 +418,59 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
             const SizedBox(height: AppSpacing.lg),
 
             // Actions
-            if (isLostUser) ...[
-              ElevatedButton.icon(
-                onPressed: _isClaiming ? null : _handleClaimItem,
-                icon: _isClaiming
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.verified_outlined, size: 18),
-                label: Text(_isClaiming ? 'Loading Item...' : 'Claim This Item (Verify Ownership)'),
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 50),
-                ),
+            if (isLostUser && currentUser != null) ...[
+              StreamBuilder<List<ClaimModel>>(
+                stream: _getUserClaimsStream(currentUser.id),
+                builder: (context, claimSnap) {
+                  if (claimSnap.connectionState == ConnectionState.waiting && !claimSnap.hasData) {
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    );
+                  }
+                  if (claimSnap.hasError) {
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      decoration: BoxDecoration(
+                        color: AppColors.danger.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                        border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+                      ),
+                      child: Text(
+                        'Unable to check existing claim status: ${claimSnap.error}',
+                        style: const TextStyle(fontSize: 13, color: AppColors.danger),
+                      ),
+                    );
+                  }
+                  final activeClaim = ClaimModel.activeClaimForItem(
+                    claimSnap.data ?? const [],
+                    widget.match.foundItemId,
+                  );
+                  if (activeClaim != null) {
+                    return ClaimStatusBanner(claim: activeClaim);
+                  }
+                  return ElevatedButton.icon(
+                    onPressed: _isClaiming ? null : _handleClaimItem,
+                    icon: _isClaiming
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.verified_outlined, size: 18),
+                    label: Text(_isClaiming ? 'Loading Item...' : 'Claim This Item (Verify Ownership)'),
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 50),
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: AppSpacing.sm),
             ],
@@ -516,6 +624,111 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
                 color: AppColors.primary,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSimilarityBreakdown() {
+    final reasons = widget.match.matchReasons;
+    final visualReasons = reasons.where((r) {
+      final lower = r.toLowerCase();
+      return lower.contains('photo') || lower.contains('visual') || lower.contains('image');
+    }).toList();
+
+    final textReasons = reasons.where((r) {
+      final lower = r.toLowerCase();
+      return lower.contains('keyword') || lower.contains('title') || lower.contains('description') || lower.contains('overlap');
+    }).toList();
+
+    final categoryReasons = reasons.where((r) {
+      final lower = r.toLowerCase();
+      return lower.contains('category');
+    }).toList();
+
+    final hasBothPhotos = widget.match.lostItemPhoto != null && widget.match.foundItemPhoto != null;
+
+    return Column(
+      children: [
+        _buildBreakdownRow(
+          icon: Icons.photo_library_outlined,
+          title: 'Visual / Photo Similarity',
+          subtitle: visualReasons.isNotEmpty
+              ? visualReasons.first
+              : (hasBothPhotos ? 'Photos could not be visually compared' : 'No photo uploaded on one/both items'),
+          isMatched: visualReasons.isNotEmpty && !visualReasons.first.toLowerCase().contains('mismatch'),
+          matchedColor: AppColors.primary,
+        ),
+        const SizedBox(height: 6),
+        _buildBreakdownRow(
+          icon: Icons.description_outlined,
+          title: 'Description & Keywords',
+          subtitle: textReasons.isNotEmpty
+              ? textReasons.first
+              : 'Keyword vector & bigram overlap analysis',
+          isMatched: textReasons.isNotEmpty,
+          matchedColor: AppColors.success,
+        ),
+        if (categoryReasons.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          _buildBreakdownRow(
+            icon: Icons.category_outlined,
+            title: 'Category Alignment',
+            subtitle: categoryReasons.first,
+            isMatched: true,
+            matchedColor: const Color(0xFF7048E8),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBreakdownRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool isMatched,
+    required Color matchedColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: isMatched ? matchedColor.withValues(alpha: 0.06) : AppColors.surfaceVariant,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        border: Border.all(
+          color: isMatched ? matchedColor.withValues(alpha: 0.25) : AppColors.borderLight,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: isMatched ? matchedColor : AppColors.inactiveGrey),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isMatched ? AppColors.textHeading : AppColors.textSecondary,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            isMatched ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+            size: 16,
+            color: isMatched ? matchedColor : AppColors.inactiveGrey,
           ),
         ],
       ),

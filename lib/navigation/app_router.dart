@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/item_model.dart';
 import '../models/claim_model.dart';
+import '../models/match_model.dart';
 import '../models/message_model.dart';
 import '../screens/splash/splash_screen.dart';
 import '../screens/auth/login_screen.dart';
@@ -15,6 +16,7 @@ import '../screens/items/item_details_screen.dart';
 import '../screens/claims/my_claims_screen.dart';
 import '../screens/claims/submit_claim_screen.dart';
 import '../screens/claims/claim_details_screen.dart';
+import '../screens/matches/match_details_screen.dart';
 import '../screens/chat/chat_screen.dart';
 import '../screens/chat/chat_list_screen.dart';
 import '../screens/admin/admin_audit_log_screen.dart';
@@ -38,6 +40,7 @@ class AppRouter {
   static const String myClaims = '/my-claims';
   static const String submitClaim = '/submit-claim';
   static const String claimDetails = '/claim-details';
+  static const String matchDetails = '/match-details';
   static const String messages = '/messages';
   static const String chat = '/chat';
 
@@ -81,9 +84,16 @@ class AppRouter {
       case myClaims:
         return MaterialPageRoute(builder: (_) => const MyClaimsScreen());
       case submitClaim:
-        final item = settings.arguments as ItemModel;
+        final itemArg = settings.arguments;
+        if (itemArg is ItemModel) {
+          return MaterialPageRoute(
+            builder: (_) => SubmitClaimScreen(item: itemArg),
+          );
+        }
         return MaterialPageRoute(
-          builder: (_) => SubmitClaimScreen(item: item),
+          builder: (_) => const Scaffold(
+            body: Center(child: Text('Invalid claim route arguments')),
+          ),
         );
       case claimDetails:
         final args = settings.arguments;
@@ -99,6 +109,18 @@ class AppRouter {
         return MaterialPageRoute(
           builder: (_) => const Scaffold(
             body: Center(child: Text('Invalid claim details route arguments')),
+          ),
+        );
+      case matchDetails:
+        final matchArg = settings.arguments;
+        if (matchArg is MatchModel) {
+          return MaterialPageRoute(
+            builder: (_) => MatchDetailsScreen(match: matchArg),
+          );
+        }
+        return MaterialPageRoute(
+          builder: (_) => const Scaffold(
+            body: Center(child: Text('Invalid match details route arguments')),
           ),
         );
       case messages:

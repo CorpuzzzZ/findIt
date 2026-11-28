@@ -8,20 +8,24 @@ import 'package:intl/intl.dart';
 import '../../models/item_model.dart';
 import '../../models/match_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/app_navigation_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/matching_engine_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/app_image.dart';
 
 class PostItemScreen extends StatefulWidget {
   final ItemType initialType;
+  final ItemModel? editItem;
   final FirestoreService? firestoreService;
   final StorageService? storageService;
 
   const PostItemScreen({
     super.key,
     this.initialType = ItemType.lost,
+    this.editItem,
     this.firestoreService,
     this.storageService,
   });
@@ -43,6 +47,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
   final TextEditingController _customCategoryController = TextEditingController();
   final TextEditingController _customLocationController = TextEditingController();
   final TextEditingController _privateDetailsController = TextEditingController();
+  final TextEditingController _lockScreenController = TextEditingController();
   final TextEditingController _contactDetailsController = TextEditingController();
 
   String _selectedCategory = 'Electronics';
@@ -51,6 +56,8 @@ class _PostItemScreenState extends State<PostItemScreen> {
   bool _isHoldingOffice = false;
 
   final List<XFile> _selectedImages = [];
+  final List<Uint8List> _selectedImageBytes = [];
+  List<String> _existingPhotoUrls = [];
   bool _isSubmitting = false;
   bool _autoValidate = false;
   String _uploadProgressText = '';
@@ -77,9 +84,45 @@ class _PostItemScreenState extends State<PostItemScreen> {
   @override
   void initState() {
     super.initState();
-    _itemType = widget.initialType;
     _firestoreService = widget.firestoreService ?? FirestoreService();
     _storageService = widget.storageService ?? StorageService();
+
+    if (widget.editItem != null) {
+      final item = widget.editItem!;
+      _itemType = item.type;
+      _titleController.text = item.title;
+      _descriptionController.text = item.description;
+      _incidentDateTime = item.incidentDateTime;
+      _isHoldingOffice = item.isHoldingOffice;
+      _privateDetailsController.text = item.privateDetails ?? '';
+      if (item.category == 'Electronics') {
+        _lockScreenController.text = item.lockScreenDetails ?? '';
+      }
+      _contactDetailsController.text = item.contactDetails ?? '';
+      _existingPhotoUrls = List<String>.from(item.photoUrls);
+
+      if (categories.contains(item.category)) {
+        _selectedCategory = item.category;
+      } else {
+        _selectedCategory = 'Other';
+        _customCategoryController.text = item.category;
+      }
+
+      if (commonLocations.contains(item.location)) {
+        _selectedLocation = item.location;
+      } else {
+        _selectedLocation = 'Other (specify)';
+        _customLocationController.text = item.location;
+      }
+    } else {
+      _itemType = widget.initialType;
+    }
+  }
+
+  void _removeExistingImage(int index) {
+    setState(() {
+      _existingPhotoUrls.removeAt(index);
+    });
   }
 
   @override
@@ -90,6 +133,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
     _customCategoryController.dispose();
     _customLocationController.dispose();
     _privateDetailsController.dispose();
+    _lockScreenController.dispose();
     _contactDetailsController.dispose();
     super.dispose();
   }
@@ -103,9 +147,13 @@ class _PostItemScreenState extends State<PostItemScreen> {
         imageQuality: 65,
       );
       if (picked != null) {
-        setState(() {
-          _selectedImages.add(picked);
-        });
+        final bytes = await picked.readAsBytes();
+        if (mounted) {
+          setState(() {
+            _selectedImages.add(picked);
+            _selectedImageBytes.add(bytes);
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -119,6 +167,9 @@ class _PostItemScreenState extends State<PostItemScreen> {
   void _removeImage(int index) {
     setState(() {
       _selectedImages.removeAt(index);
+      if (index < _selectedImageBytes.length) {
+        _selectedImageBytes.removeAt(index);
+      }
     });
   }
 
@@ -238,6 +289,87 @@ class _PostItemScreenState extends State<PostItemScreen> {
           ? _customCategoryController.text.trim()
           : _selectedCategory;
 
+      final allPhotoUrls = [..._existingPhotoUrls, ...uploadedUrls];
+
+      final isElectronics = _selectedCategory == 'Electronics';
+      final lockScreenText = (isElectronics && _lockScreenController.text.trim().isNotEmpty)
+          ? _lockScreenController.text.trim()
+          : null;
+
+      if (widget.editItem != null) {
+        final updatedItem = widget.editItem!.copyWith(
+          type: _itemType,
+          title: _titleController.text.trim(),
+          category: categoryText,
+          description: _descriptionController.text.trim(),
+          location: locationText,
+          incidentDateTime: _incidentDateTime,
+          photoUrls: allPhotoUrls,
+          isHoldingOffice: _itemType == ItemType.found && _isHoldingOffice,
+          privateDetails: _privateDetailsController.text.trim().isNotEmpty
+              ? _privateDetailsController.text.trim()
+              : null,
+          lockScreenDetails: lockScreenText,
+          clearLockScreenDetails: lockScreenText == null,
+          contactDetails: _contactDetailsController.text.trim().isNotEmpty
+              ? _contactDetailsController.text.trim()
+              : null,
+          updatedAt: DateTime.now(),
+        );
+
+        await _firestoreService.updateItem(updatedItem);
+
+        // Run real rule-based matching engine safely in background
+        List<MatchModel> matchesFound = [];
+        try {
+          setState(() {
+            _uploadProgressText = 'Updating possible matches...';
+          });
+          final matchingService = MatchingEngineService();
+          matchesFound = await matchingService.runMatchingForItem(updatedItem);
+        } catch (matchingErr) {
+          debugPrint('Matching engine evaluation notice: $matchingErr');
+        }
+
+        if (mounted) {
+          if (matchesFound.isNotEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  _itemType == ItemType.lost
+                      ? 'Lost report updated! Found ${matchesFound.length} possible match(es) (${matchesFound.first.confidenceScore}% match).'
+                      : 'Found report updated! Found ${matchesFound.length} possible match(es) (${matchesFound.first.confidenceScore}% match).',
+                ),
+                backgroundColor: AppColors.primary,
+                duration: const Duration(seconds: 6),
+                action: SnackBarAction(
+                  label: 'View Matches',
+                  textColor: AppColors.surfaceWhite,
+                  onPressed: () {
+                    try {
+                      context.read<AppNavigationProvider>().setUserTabIndex(1);
+                    } catch (_) {}
+                  },
+                ),
+              ),
+            );
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  _itemType == ItemType.lost
+                      ? 'Lost item report updated successfully!'
+                      : 'Found item report updated successfully!',
+                ),
+                backgroundColor: AppColors.success,
+              ),
+            );
+          }
+          Navigator.of(context).pop(updatedItem.id);
+        }
+        return;
+      }
+
       final newItem = ItemModel(
         id: '', // Will be assigned by Firestore
         type: _itemType,
@@ -246,11 +378,12 @@ class _PostItemScreenState extends State<PostItemScreen> {
         description: _descriptionController.text.trim(),
         location: locationText,
         incidentDateTime: _incidentDateTime,
-        photoUrls: uploadedUrls,
+        photoUrls: allPhotoUrls,
         isHoldingOffice: _itemType == ItemType.found && _isHoldingOffice,
         privateDetails: _privateDetailsController.text.trim().isNotEmpty
             ? _privateDetailsController.text.trim()
             : null,
+        lockScreenDetails: lockScreenText,
         contactDetails: _contactDetailsController.text.trim().isNotEmpty
             ? _contactDetailsController.text.trim()
             : null,
@@ -277,19 +410,39 @@ class _PostItemScreenState extends State<PostItemScreen> {
       }
 
       if (mounted) {
-        final matchMsg = matchesFound.isNotEmpty
-            ? ' Found ${matchesFound.length} possible match(es)!'
-            : '';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _itemType == ItemType.lost
-                  ? 'Lost item report published successfully!$matchMsg'
-                  : 'Found item report published successfully!$matchMsg',
+        if (matchesFound.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _itemType == ItemType.lost
+                    ? 'Report published! Found ${matchesFound.length} possible match(es) (${matchesFound.first.confidenceScore}% match).'
+                    : 'Report published! Found ${matchesFound.length} possible match(es) (${matchesFound.first.confidenceScore}% match).',
+              ),
+              backgroundColor: AppColors.primary,
+              duration: const Duration(seconds: 6),
+              action: SnackBarAction(
+                label: 'View Matches',
+                textColor: AppColors.surfaceWhite,
+                onPressed: () {
+                  try {
+                    context.read<AppNavigationProvider>().setUserTabIndex(1);
+                  } catch (_) {}
+                },
+              ),
             ),
-            backgroundColor: AppColors.success,
-          ),
-        );
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _itemType == ItemType.lost
+                    ? 'Lost item report published successfully!'
+                    : 'Found item report published successfully!',
+              ),
+              backgroundColor: AppColors.success,
+            ),
+          );
+        }
         Navigator.of(context).pop(docId);
       }
     } catch (e) {
@@ -315,18 +468,22 @@ class _PostItemScreenState extends State<PostItemScreen> {
   Widget build(BuildContext context) {
     final dateFormat = DateFormat('EEE, MMM dd, yyyy • h:mm a');
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.surfaceWhite,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.textHeading),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          backgroundColor: AppColors.surfaceWhite,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.textHeading),
+            onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+          ),
         title: Text(
-          _itemType == ItemType.lost ? 'Report Lost Item' : 'Report Found Item',
+          widget.editItem != null
+              ? (_itemType == ItemType.lost ? 'Edit Lost Item Report' : 'Edit Found Item Report')
+              : (_itemType == ItemType.lost ? 'Report Lost Item' : 'Report Found Item'),
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textHeading),
         ),
         centerTitle: true,
@@ -448,9 +605,9 @@ class _PostItemScreenState extends State<PostItemScreen> {
                       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textHeading),
                     ),
                     Text(
-                      _selectedImages.isEmpty
+                      (_existingPhotoUrls.isEmpty && _selectedImages.isEmpty)
                           ? 'Optional'
-                          : '${_selectedImages.length} photo${_selectedImages.length > 1 ? 's' : ''}',
+                          : '${_existingPhotoUrls.length + _selectedImages.length} photo${(_existingPhotoUrls.length + _selectedImages.length) > 1 ? 's' : ''}',
                       style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                     ),
                   ],
@@ -491,6 +648,44 @@ class _PostItemScreenState extends State<PostItemScreen> {
                       ),
                       const SizedBox(width: AppSpacing.sm),
 
+                      // Existing photo thumbnails (when editing)
+                      ...List.generate(_existingPhotoUrls.length, (idx) {
+                        return Padding(
+                          padding: const EdgeInsets.only(right: AppSpacing.sm),
+                          child: Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                                child: Container(
+                                  width: 100,
+                                  height: 100,
+                                  color: AppColors.surfaceVariant,
+                                  child: AppImage(
+                                    url: _existingPhotoUrls[idx],
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                right: 4,
+                                child: GestureDetector(
+                                  onTap: () => _removeExistingImage(idx),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(
+                                      color: Colors.black54,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(Icons.close_rounded, size: 14, color: AppColors.surfaceWhite),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+
                       // Selected image thumbnails
                       ...List.generate(_selectedImages.length, (idx) {
                         return Padding(
@@ -503,15 +698,9 @@ class _PostItemScreenState extends State<PostItemScreen> {
                                   width: 100,
                                   height: 100,
                                   color: AppColors.surfaceVariant,
-                                  child: FutureBuilder<Uint8List>(
-                                    future: _selectedImages[idx].readAsBytes(),
-                                    builder: (_, snap) {
-                                      if (snap.hasData) {
-                                        return Image.memory(snap.data!, fit: BoxFit.cover);
-                                      }
-                                      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-                                    },
-                                  ),
+                                  child: idx < _selectedImageBytes.length
+                                      ? Image.memory(_selectedImageBytes[idx], fit: BoxFit.cover)
+                                      : const SizedBox.shrink(),
                                 ),
                               ),
                               Positioned(
@@ -570,7 +759,14 @@ class _PostItemScreenState extends State<PostItemScreen> {
                         return DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 14)));
                       }).toList(),
                       onChanged: (val) {
-                        if (val != null) setState(() => _selectedCategory = val);
+                        if (val != null) {
+                          setState(() {
+                            _selectedCategory = val;
+                            if (_selectedCategory != 'Electronics') {
+                              _lockScreenController.clear();
+                            }
+                          });
+                        }
                       },
                     ),
                   ),
@@ -720,10 +916,34 @@ class _PostItemScreenState extends State<PostItemScreen> {
                         controller: _privateDetailsController,
                         maxLines: 3,
                         decoration: const InputDecoration(
-                          hintText: 'e.g. Scratches on bottom corner, lock passcode pattern, sticker on back cover, item contents inside small zipper pocket...',
+                          hintText: 'e.g. Scratches on bottom corner, sticker on back cover, item contents inside small zipper pocket...',
                           fillColor: AppColors.surfaceWhite,
                         ),
                       ),
+                      if (_selectedCategory == 'Electronics') ...[
+                        const SizedBox(height: AppSpacing.md),
+                        const Text(
+                          'Lock Screen Wallpaper or Passcode Pattern',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          'Applicable for phones, tablets, or laptops',
+                          style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        TextFormField(
+                          controller: _lockScreenController,
+                          decoration: const InputDecoration(
+                            hintText: 'e.g. Blue mountain wallpaper, 4-digit PIN, L-shape pattern',
+                            fillColor: AppColors.surfaceWhite,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -806,7 +1026,9 @@ class _PostItemScreenState extends State<PostItemScreen> {
                             ],
                           )
                         : Text(
-                            _itemType == ItemType.lost ? 'Publish Lost Item Report' : 'Publish Found Item Report',
+                            widget.editItem != null
+                                ? (_itemType == ItemType.lost ? 'Update Lost Item Report' : 'Update Found Item Report')
+                                : (_itemType == ItemType.lost ? 'Publish Lost Item Report' : 'Publish Found Item Report'),
                             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                           ),
                   ),
@@ -817,6 +1039,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 

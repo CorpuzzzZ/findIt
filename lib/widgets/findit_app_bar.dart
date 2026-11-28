@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/app_navigation_provider.dart';
 import '../theme/app_colors.dart';
@@ -61,19 +62,25 @@ class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Text(
-                  title ?? 'FindIt',
-                  style: const TextStyle(
-                    color: AppColors.textHeading,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
+                Flexible(
+                  child: Text(
+                    title ?? 'FindIt',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textHeading,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                 ),
               ],
             )
           : Text(
               title ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: AppColors.textHeading,
                 fontSize: 18,
@@ -104,9 +111,80 @@ class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
             onSelected: (value) {
               if (value == 'account_settings') {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Account settings selected')),
-                );
+                if (user?.role == UserRole.user) {
+                  context.read<AppNavigationProvider>().setUserTabIndex(4);
+                } else {
+                  showDialog(
+                    context: context,
+                    builder: (ctx) {
+                      final schoolId = user?.schoolOrCommunityId;
+
+                      return AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
+                        title: const Text('Account Profile', style: TextStyle(fontWeight: FontWeight.w700)),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 24,
+                                  backgroundColor: AppColors.primary,
+                                  child: Text(
+                                    initials,
+                                    style: const TextStyle(color: AppColors.surfaceWhite, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        user?.fullName.isNotEmpty == true ? user!.fullName : 'Office Admin',
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                                      ),
+                                      Text(
+                                        user?.email.isNotEmpty == true ? user!.email : 'admin@findit.org',
+                                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            const Divider(),
+                            const SizedBox(height: AppSpacing.xs),
+                            Row(
+                              children: [
+                                const Text('Role: ', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                Text(user?.role.name.toUpperCase() ?? 'ADMIN',
+                                    style: const TextStyle(fontSize: 13, color: AppColors.primary, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                            if (schoolId != null && schoolId.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Text('Staff/Office ID: ', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                  Text(schoolId, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                }
               } else if (value == 'messages') {
                 context.read<AppNavigationProvider>().setAdminTabIndex(4);
               } else if (value == 'logout') {

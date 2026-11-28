@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import '../../models/claim_model.dart';
 import '../../models/item_model.dart';
 import '../../models/match_model.dart';
+import '../../providers/app_navigation_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../services/matching_engine_service.dart';
@@ -11,7 +13,9 @@ import '../../theme/app_spacing.dart';
 import '../claims/submit_claim_screen.dart';
 import '../chat/chat_screen.dart';
 import '../matches/match_details_screen.dart';
+import '../post/post_item_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/claim_status_banner.dart';
 
 class ItemDetailsScreen extends StatefulWidget {
   final String itemId;
@@ -87,6 +91,8 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
         return AppColors.primary;
       case ItemStatus.possibleMatch:
         return const Color(0xFF7048E8); // Purple
+      case ItemStatus.verifiedAwaitingClaim:
+        return const Color(0xFF0D9488); // Emerald Teal
       case ItemStatus.claimed:
         return AppColors.warning;
       case ItemStatus.verified:
@@ -101,8 +107,12 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
   }
 
   Future<void> _handleAdvanceStatus(ItemModel item) async {
-    final next = item.status.nextStatus;
-    if (next == null) return;
+    final next = item.status.nextStatusForType(item.type);
+    if (next == null ||
+        next == ItemStatus.verifiedAwaitingClaim ||
+        next == ItemStatus.closed) {
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -149,15 +159,23 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     }
   }
 
-  Future<void> _handleCloseItem(ItemModel item) async {
+  Future<void> _handleVerifyFoundItem(ItemModel item, {required bool asAdmin}) async {
+    final currentUser = context.read<AuthProvider>().currentUser;
+    if (currentUser == null) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: const Text('Close Item Report', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: const Text(
-          'Are you sure you want to mark this item as Closed? This concludes the report.',
-          style: TextStyle(fontSize: 14, height: 1.5),
+        title: Text(
+          asAdmin ? 'Verify Surrendered Item at Office' : 'Verify Found Item',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          asAdmin
+              ? 'Confirm that "${item.title}" was surrendered at the office and matches its post? It will be listed in the "Ready to claim" tab.'
+              : 'Confirm that "${item.title}" is physically with you and matches its post? It will be listed in the "Ready to claim" tab for its owner.',
+          style: const TextStyle(fontSize: 14, height: 1.5),
         ),
         actions: [
           TextButton(
@@ -166,11 +184,11 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.inactiveGrey,
+              backgroundColor: const Color(0xFF0D9488),
               minimumSize: const Size(0, 40),
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Close Report'),
+            child: const Text('Confirm & Verify'),
           ),
         ],
       ),
@@ -180,16 +198,28 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
     setState(() => _isUpdating = true);
     try {
-      await _firestoreService.updateItemStatus(item.id, ItemStatus.closed, enforceFlow: false);
+      await _firestoreService.verifyFoundItem(
+        item.id,
+        verifiedByRole: asAdmin ? 'admin' : 'finder',
+        verifiedById: currentUser.id,
+        atOffice: asAdmin,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Item marked as Closed')),
+          SnackBar(
+            content: Text(
+              asAdmin
+                  ? 'Item verified at office — now listed in Ready to claim'
+                  : 'Found item verified — now listed in Ready to claim',
+            ),
+            backgroundColor: const Color(0xFF0D9488),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error closing item: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text('Verification failed: $e'), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -247,69 +277,73 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
   Future<void> _handleFlagDialog(ItemModel item) async {
     final reasonController = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-        title: const Text('Flag Post for Moderation', style: TextStyle(fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Specify the reason for flagging this post (e.g. inappropriate content, spam, policy violation):',
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            TextField(
-              controller: reasonController,
-              decoration: const InputDecoration(
-                hintText: 'Reason for flagging',
-                isDense: true,
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
+          title: const Text('Flag Post for Moderation', style: TextStyle(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Specify the reason for flagging this post (e.g. inappropriate content, spam, policy violation):',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
               ),
-              maxLines: 2,
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: reasonController,
+                decoration: const InputDecoration(
+                  hintText: 'Reason for flagging',
+                  isDense: true,
+                ),
+                maxLines: 2,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                minimumSize: const Size(0, 40),
+              ),
+              onPressed: () {
+                if (reasonController.text.trim().isNotEmpty) {
+                  Navigator.of(ctx).pop(true);
+                }
+              },
+              child: const Text('Flag Post'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              minimumSize: const Size(0, 40),
-            ),
-            onPressed: () {
-              if (reasonController.text.trim().isNotEmpty) {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: const Text('Flag Post'),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (confirmed != true) return;
+      if (confirmed != true) return;
 
-    setState(() => _isUpdating = true);
-    try {
-      await _firestoreService.flagItem(item.id, reason: reasonController.text.trim());
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Post flagged for admin review')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to flag post: $e'), backgroundColor: AppColors.danger),
-        );
+      setState(() => _isUpdating = true);
+      try {
+        await _firestoreService.flagItem(item.id, reason: reasonController.text.trim());
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Post flagged for admin review')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to flag post: $e'), backgroundColor: AppColors.danger),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isUpdating = false);
       }
     } finally {
-      if (mounted) setState(() => _isUpdating = false);
+      reasonController.dispose();
     }
   }
 
@@ -393,10 +427,14 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
                   icon: const Icon(Icons.more_vert_rounded, color: AppColors.textHeading),
                   onSelected: (val) {
-                    if (val == 'delete') {
+                    if (val == 'edit') {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PostItemScreen(editItem: item),
+                        ),
+                      );
+                    } else if (val == 'delete') {
                       _handleDeletePost(item);
-                    } else if (val == 'close') {
-                      _handleCloseItem(item);
                     } else if (val == 'flag') {
                       _handleFlagDialog(item);
                     } else if (val == 'unflag') {
@@ -404,14 +442,14 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                     }
                   },
                   itemBuilder: (ctx) => [
-                    if (item.status != ItemStatus.closed)
+                    if (isOwner && item.status != ItemStatus.closed && item.status != ItemStatus.returned)
                       const PopupMenuItem(
-                        value: 'close',
+                        value: 'edit',
                         child: Row(
                           children: [
-                            Icon(Icons.check_circle_outline_rounded, size: 20, color: AppColors.inactiveGrey),
+                            Icon(Icons.edit_outlined, size: 20, color: AppColors.primary),
                             SizedBox(width: 8),
-                            Text('Mark as Closed'),
+                            Text('Edit Post'),
                           ],
                         ),
                       ),
@@ -548,7 +586,10 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                 const SizedBox(height: AppSpacing.md),
 
                 // Badges Row
-                Row(
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     // Type Badge
                     Container(
@@ -567,7 +608,6 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.sm),
 
                     // Status Badge
                     Container(
@@ -586,8 +626,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                       ),
                     ),
 
-                    if (item.isHoldingOffice) ...[
-                      const SizedBox(width: AppSpacing.sm),
+                    if (item.isHoldingOffice)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
@@ -600,13 +639,12 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                             Icon(Icons.business_center_rounded, size: 13, color: AppColors.primary),
                             SizedBox(width: 4),
                             Text(
-                              'At Office Desk',
+                              'At the office',
                               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary),
                             ),
                           ],
                         ),
                       ),
-                    ],
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -640,6 +678,14 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                       if (item.userName != null && item.userName!.isNotEmpty) ...[
                         const Divider(height: 16),
                         _buildDetailRow(Icons.person_outline_rounded, 'Reported By', item.userName!),
+                      ],
+                      if (item.isFound) ...[
+                        const Divider(height: 16),
+                        _buildDetailRow(
+                          item.isHoldingOffice ? Icons.business_center_rounded : Icons.person_pin_circle_outlined,
+                          'Held By',
+                          item.isHoldingOffice ? 'Lost & Found Office (Admin)' : (item.userName ?? 'Finder'),
+                        ),
                       ],
                     ],
                   ),
@@ -700,7 +746,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                         style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
                       ),
                       const SizedBox(height: AppSpacing.md),
-                      _buildFlowStepper(item.status),
+                      _buildFlowStepper(item.status, item.type),
                     ],
                   ),
                 ),
@@ -813,6 +859,24 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                             color: AppColors.textHeading,
                           ),
                         ),
+                        if (item.category.trim().toLowerCase() == 'electronics' &&
+                            item.lockScreenDetails != null &&
+                            item.lockScreenDetails!.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          const Text(
+                            'Lock Screen Wallpaper or Passcode Pattern:',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primaryDark),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            item.lockScreenDetails!,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textHeading,
+                            ),
+                          ),
+                        ],
                         if (item.contactDetails != null && item.contactDetails!.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
@@ -847,21 +911,123 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                 ],
                 const SizedBox(height: AppSpacing.lg),
 
+                if (item.status == ItemStatus.verifiedAwaitingClaim) ...[
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488).withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                      border: Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.verified_user_rounded, color: Color(0xFF0D9488), size: 20),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Verified — awaiting claim',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                item.verifiedHolderLabel,
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+
                 // Action Buttons
                 if (isOwner || isAdmin) ...[
-                  if (item.status.nextStatus != null)
-                    ElevatedButton.icon(
-                      onPressed: _isUpdating ? null : () => _handleAdvanceStatus(item),
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                      label: Text('Advance to "${item.status.nextStatus!.displayName}"'),
-                    ),
-                  const SizedBox(height: AppSpacing.sm),
-                  if (item.status != ItemStatus.closed)
+                  if (item.isFound &&
+                      !item.isFlagged &&
+                      (item.status == ItemStatus.reported || item.status == ItemStatus.possibleMatch)) ...[
+                    if (isOwner && !item.isHoldingOffice)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                        ),
+                        onPressed: _isUpdating ? null : () => _handleVerifyFoundItem(item, asAdmin: false),
+                        icon: const Icon(Icons.verified_user_outlined, size: 18),
+                        label: const Text('Verify Found Item (Ready to Claim)'),
+                      ),
+                    if (isAdmin && !isOwner)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                        ),
+                        onPressed: _isUpdating ? null : () => _handleVerifyFoundItem(item, asAdmin: true),
+                        icon: const Icon(Icons.verified_user_outlined, size: 18),
+                        label: const Text('Verify at Office (Ready to Claim)'),
+                      ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                  if (isOwner && item.status != ItemStatus.closed && item.status != ItemStatus.returned) ...[
                     OutlinedButton.icon(
-                      onPressed: _isUpdating ? null : () => _handleCloseItem(item),
-                      icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                      label: const Text('Mark as Closed / Resolved'),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => PostItemScreen(editItem: item),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit Post'),
                     ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                  if (item.isLost) ...[
+                    // Lost item reports never advance to "Verified — awaiting claim".
+                    // If a possible match exists, direct the owner to Matches to claim the found item.
+                    StreamBuilder<List<MatchModel>>(
+                      stream: MatchingEngineService().streamMatchesForItem(item.id),
+                      builder: (context, matchSnap) {
+                        final itemMatches = matchSnap.data ?? [];
+                        final hasMatch = itemMatches.isNotEmpty || item.status == ItemStatus.possibleMatch;
+                        if (!hasMatch || item.status == ItemStatus.closed || item.status == ItemStatus.returned) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              final topMatch = itemMatches.isNotEmpty ? itemMatches.first : null;
+                              context.read<AppNavigationProvider>().setUserTabIndex(1);
+                              Navigator.of(context).popUntil((route) => route.isFirst);
+                              if (topMatch != null) {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => MatchDetailsScreen(match: topMatch),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                            label: const Text('Go to Matches to submit a claim'),
+                          ),
+                        );
+                      },
+                    ),
+                  ] else ...[
+                    if (item.status.nextStatusForType(item.type) != null &&
+                        item.status.nextStatusForType(item.type) != ItemStatus.verifiedAwaitingClaim &&
+                        item.status.nextStatusForType(item.type) != ItemStatus.closed) ...[
+                      ElevatedButton.icon(
+                        onPressed: _isUpdating ? null : () => _handleAdvanceStatus(item),
+                        icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                        label: Text('Advance to "${item.status.nextStatusForType(item.type)!.displayName}"'),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+                  ],
                 ] else ...[
                   // Public visitor action
                   if (item.status == ItemStatus.returned || item.status == ItemStatus.closed)
@@ -885,16 +1051,48 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                       ),
                     )
                   else ...[
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => SubmitClaimScreen(item: item),
-                          ),
+                    Builder(
+                      builder: (context) {
+                        Widget buildClaimButton() => ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => SubmitClaimScreen(item: item),
+                                  ),
+                                );
+                              },
+                              icon: Icon(item.isLost ? Icons.volunteer_activism_rounded : Icons.verified_outlined, size: 18),
+                              label: Text(item.isLost ? 'I Found This Item (Contact / Claim)' : 'Claim This Item'),
+                            );
+
+                        if (currentUser == null) return buildClaimButton();
+
+                        return StreamBuilder<List<ClaimModel>>(
+                          stream: _firestoreService.streamClaims(claimantId: currentUser.id),
+                          builder: (context, claimSnap) {
+                            if (claimSnap.connectionState == ConnectionState.waiting && !claimSnap.hasData) {
+                              return const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 12),
+                                  child: SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                ),
+                              );
+                            }
+                            final activeClaim = ClaimModel.activeClaimForItem(
+                              claimSnap.data ?? const [],
+                              item.id,
+                            );
+                            if (activeClaim != null) {
+                              return ClaimStatusBanner(claim: activeClaim);
+                            }
+                            return buildClaimButton();
+                          },
                         );
                       },
-                      icon: Icon(item.isLost ? Icons.volunteer_activism_rounded : Icons.verified_outlined, size: 18),
-                      label: Text(item.isLost ? 'I Found This Item (Contact / Claim)' : 'Claim This Item'),
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     OutlinedButton.icon(
@@ -934,8 +1132,8 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     );
   }
 
-  Widget _buildFlowStepper(ItemStatus currentStatus) {
-    final steps = ItemStatus.orderedFlow;
+  Widget _buildFlowStepper(ItemStatus currentStatus, ItemType itemType) {
+    final steps = ItemStatus.flowForType(itemType);
     final currentIdx = steps.indexOf(currentStatus);
 
     return SingleChildScrollView(

@@ -6,6 +6,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../claims/claim_details_screen.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/turnover_progress_card.dart';
 
 class AdminClaimsScreen extends StatefulWidget {
   const AdminClaimsScreen({super.key});
@@ -23,7 +24,7 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 6, vsync: this);
   }
 
   @override
@@ -41,6 +42,8 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
         return AppColors.success;
       case ClaimStatus.rejected:
         return AppColors.danger;
+      case ClaimStatus.expired:
+        return AppColors.inactiveGrey;
     }
   }
 
@@ -52,6 +55,8 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
         return Icons.check_circle_rounded;
       case ClaimStatus.rejected:
         return Icons.cancel_rounded;
+      case ClaimStatus.expired:
+        return Icons.event_busy_rounded;
     }
   }
 
@@ -160,6 +165,7 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
                     Tab(text: 'Approved (Verified)'),
                     Tab(text: 'Rejected'),
                     Tab(text: 'Office Desk'),
+                    Tab(text: 'Turnovers'),
                     Tab(text: 'All Claims'),
                   ],
                 ),
@@ -210,6 +216,7 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
             final verifiedClaims = allClaims.where((c) => c.status == ClaimStatus.verified).toList();
             final rejectedClaims = allClaims.where((c) => c.status == ClaimStatus.rejected).toList();
             final officeClaims = allClaims.where((c) => c.isHoldingOffice).toList();
+            final turnoverClaims = allClaims.where((c) => c.turnoverStatus != null).toList();
 
             return TabBarView(
               controller: _tabController,
@@ -241,6 +248,13 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
                   'When items are surrendered to the Lost & Found office desk, admins review proof and authorize pickup.',
                   Icons.store_mall_directory_outlined,
                   true,
+                ),
+                _buildClaimsList(
+                  turnoverClaims,
+                  'No turnover requests yet',
+                  'When a finder requests to turn an item over to the office after 3 missed handovers, it appears here.',
+                  Icons.move_to_inbox_rounded,
+                  false,
                 ),
                 _buildClaimsList(
                   allClaims,
@@ -497,9 +511,11 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
                       ),
                       const Spacer(),
                       Text(
-                        claim.isHoldingOffice && claim.status == ClaimStatus.pending
-                            ? 'Review & Authorize'
-                            : 'View claim details',
+                        claim.turnoverStatus == TurnoverStatus.requested
+                            ? 'Accept / Decline Turnover'
+                            : claim.isHoldingOffice && claim.status == ClaimStatus.pending
+                                ? 'Review & Authorize'
+                                : 'View claim details',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -509,6 +525,10 @@ class _AdminClaimsScreenState extends State<AdminClaimsScreen> with SingleTicker
                       const Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.primary),
                     ],
                   ),
+                  if (claim.turnoverStatus != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    TurnoverProgressCard(status: claim.turnoverStatus!),
+                  ],
                 ],
               ),
             ),

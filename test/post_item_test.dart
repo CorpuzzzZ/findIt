@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import 'package:findit_app/screens/claims/submit_claim_screen.dart';
 import 'package:findit_app/screens/post/post_item_screen.dart';
 import 'package:findit_app/models/item_model.dart';
 import 'package:findit_app/models/user_model.dart';
@@ -176,5 +177,123 @@ void main() {
 
     // Verify custom category field appears
     expect(find.text('Specify category (e.g. Tumbler, Water Bottle, Umbrella)'), findsOneWidget);
+  });
+
+  testWidgets('Lock Screen Wallpaper or Passcode Pattern shows only for Electronics and clears on category change', (WidgetTester tester) async {
+    final fakeFirestore = FakeFirestoreService();
+    final fakeStorage = FakeStorageService();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>(
+            create: (_) => FakeAuthProvider(),
+          ),
+        ],
+        child: MaterialApp(
+          home: PostItemScreen(
+            initialType: ItemType.found,
+            firestoreService: fakeFirestore,
+            storageService: fakeStorage,
+          ),
+        ),
+      ),
+    );
+
+    // Initially Category is Electronics -> field & helper text are visible
+    expect(find.text('Lock Screen Wallpaper or Passcode Pattern'), findsOneWidget);
+    expect(find.text('Applicable for phones, tablets, or laptops'), findsOneWidget);
+
+    // Type a lock screen detail
+    final lockField = find.widgetWithText(TextFormField, 'e.g. Blue mountain wallpaper, 4-digit PIN, L-shape pattern');
+    await tester.ensureVisible(lockField);
+    await tester.enterText(lockField, 'Mountain sunset wallpaper');
+    await tester.pumpAndSettle();
+    expect(find.text('Mountain sunset wallpaper'), findsOneWidget);
+
+    // Switch Category to Keys -> field disappears
+    final dropdownFinder = find.text('Electronics');
+    await tester.ensureVisible(dropdownFinder);
+    await tester.tap(dropdownFinder);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Keys').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Lock Screen Wallpaper or Passcode Pattern'), findsNothing);
+    expect(find.text('Applicable for phones, tablets, or laptops'), findsNothing);
+
+    // Switch back to Electronics -> field reappears cleared
+    await tester.tap(find.text('Keys'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Electronics').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Lock Screen Wallpaper or Passcode Pattern'), findsOneWidget);
+    expect(find.text('Mountain sunset wallpaper'), findsNothing);
+  });
+
+  testWidgets('SubmitClaimScreen shows Lock Screen field only for Electronics items', (WidgetTester tester) async {
+    final fakeFirestore = FakeFirestoreService();
+    final fakeStorage = FakeStorageService();
+    final now = DateTime(2026, 11, 27);
+    final electronicsItem = ItemModel(
+      id: 'item_elec',
+      type: ItemType.found,
+      title: 'iPhone 15 Pro',
+      category: 'Electronics',
+      description: 'Found in library',
+      location: 'Library',
+      incidentDateTime: now,
+      userId: 'finder_1',
+      createdAt: now,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>(
+            create: (_) => FakeAuthProvider(),
+          ),
+        ],
+        child: MaterialApp(
+          home: SubmitClaimScreen(
+            item: electronicsItem,
+            firestoreService: fakeFirestore,
+            storageService: fakeStorage,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Lock Screen Wallpaper or Passcode Pattern'), findsOneWidget);
+    expect(find.text('Applicable for phones, tablets, or laptops'), findsOneWidget);
+
+    // Now test a non-Electronics item (Wallets & Bags)
+    final bagItem = electronicsItem.copyWith(
+      id: 'item_bag',
+      title: 'Navy Tote Bag',
+      category: 'Wallets & Bags',
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>(
+            create: (_) => FakeAuthProvider(),
+          ),
+        ],
+        child: MaterialApp(
+          home: SubmitClaimScreen(
+            item: bagItem,
+            firestoreService: fakeFirestore,
+            storageService: fakeStorage,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Lock Screen Wallpaper or Passcode Pattern'), findsNothing);
+    expect(find.text('Applicable for phones, tablets, or laptops'), findsNothing);
   });
 }

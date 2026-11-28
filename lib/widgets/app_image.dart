@@ -22,11 +22,19 @@ class AppImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (url.startsWith('data:image')) {
+    final trimmedUrl = url.trim();
+    if (trimmedUrl.isEmpty) {
+      return errorWidget ?? _defaultError();
+    }
+
+    if (trimmedUrl.startsWith('data:image')) {
       try {
-        final commaIdx = url.indexOf(',');
-        final base64Str = commaIdx != -1 ? url.substring(commaIdx + 1) : url;
+        final commaIdx = trimmedUrl.indexOf(',');
+        final base64Str = commaIdx != -1 ? trimmedUrl.substring(commaIdx + 1) : trimmedUrl;
         final bytes = base64Decode(base64Str);
+        if (bytes.isEmpty) {
+          return errorWidget ?? _defaultError();
+        }
         return Image.memory(
           bytes,
           fit: fit,
@@ -34,13 +42,15 @@ class AppImage extends StatelessWidget {
           height: height,
           errorBuilder: (_, _, _) => errorWidget ?? _defaultError(),
         );
+      } on FormatException {
+        return errorWidget ?? _defaultError();
       } catch (_) {
         return errorWidget ?? _defaultError();
       }
     }
 
     return Image.network(
-      url,
+      trimmedUrl,
       fit: fit,
       width: width,
       height: height,
