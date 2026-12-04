@@ -10,6 +10,8 @@ import '../../services/firestore_service.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
+import '../../widgets/async_state_view.dart';
 import '../items/item_details_screen.dart';
 import '../claims/claim_details_screen.dart';
 import '../../widgets/app_image.dart';
@@ -92,7 +94,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to select image: $e')),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to select image. Please try again.'))),
       );
     }
   }
@@ -147,7 +149,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to send message: $e')),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to send message. Please try again.'))),
       );
     } finally {
       if (mounted) {
@@ -233,7 +235,7 @@ class _ChatScreenState extends State<ChatScreen> {
         } catch (e) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to submit report: $e')),
+            SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to submit report. Please try again.'))),
           );
         }
       }
@@ -288,6 +290,16 @@ class _ChatScreenState extends State<ChatScreen> {
       stream: _firestoreService.streamConversationById(widget.chatId),
       initialData: widget.initialConversation,
       builder: (context, conversationSnapshot) {
+        if (conversationSnapshot.hasError) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Chat')),
+            body: AsyncErrorState(
+              title: 'Unable to load conversation',
+              message: friendlyErrorMessage(conversationSnapshot.error),
+              onRetry: () => setState(() {}),
+            ),
+          );
+        }
         final conversation = conversationSnapshot.data;
 
         if (conversationSnapshot.connectionState == ConnectionState.waiting && conversation == null) {
@@ -310,7 +322,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
         if (!hasAccess) {
           return Scaffold(
-            backgroundColor: AppColors.background,
+            backgroundColor: AdminTokens.canvas,
             appBar: AppBar(
               title: const Text('Private Conversation'),
             ),
@@ -353,7 +365,7 @@ class _ChatScreenState extends State<ChatScreen> {
             : 'U';
 
         return Scaffold(
-          backgroundColor: AppColors.background,
+          backgroundColor: AdminTokens.canvas,
           appBar: AppBar(
             titleSpacing: 0,
             title: Row(

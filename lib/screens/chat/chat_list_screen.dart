@@ -6,6 +6,7 @@ import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import 'chat_screen.dart';
 
 class ChatListScreen extends StatefulWidget {
@@ -49,14 +50,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
     if (user == null) {
       return Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: AdminTokens.canvas,
         appBar: AppBar(title: const Text('Messages')),
         body: const Center(child: Text('Please log in to view your messages.')),
       );
     }
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: AppBar(
         title: const Text(
           'Messages',

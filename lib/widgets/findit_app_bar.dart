@@ -3,9 +3,12 @@ import 'package:provider/provider.dart';
 import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/app_navigation_provider.dart';
+import '../screens/admin/admin_audit_log_screen.dart';
 import '../screens/admin/admin_users_screen.dart';
+import '../services/firestore_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
+import 'admin/admin_gamification.dart';
 import 'notification_bell_button.dart';
 
 class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -186,9 +189,15 @@ class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
                     },
                   );
                 }
+              } else if (value == 'badges') {
+                showLiveAdminBadgesSheet(context, FirestoreService());
               } else if (value == 'users') {
                 Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const AdminUsersPage()),
+                );
+              } else if (value == 'audit_log') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const AdminAuditLogScreen()),
                 );
               } else if (value == 'messages') {
                 context.read<AppNavigationProvider>().setAdminTabIndex(4);
@@ -234,12 +243,32 @@ class FindItAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
               const PopupMenuItem<String>(
+                value: 'badges',
+                child: Row(
+                  children: [
+                    Icon(Icons.workspace_premium_outlined, size: 20, color: AppColors.primary),
+                    SizedBox(width: AppSpacing.sm),
+                    Text('Office badges'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
                 value: 'users',
                 child: Row(
                   children: [
                     Icon(Icons.people_outline_rounded, size: 20, color: AppColors.textHeading),
                     SizedBox(width: AppSpacing.sm),
                     Text('Users'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'audit_log',
+                child: Row(
+                  children: [
+                    Icon(Icons.history_rounded, size: 20, color: AppColors.textHeading),
+                    SizedBox(width: AppSpacing.sm),
+                    Text('Audit log'),
                   ],
                 ),
               ),

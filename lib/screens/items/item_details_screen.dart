@@ -17,6 +17,9 @@ import '../claims/submit_claim_screen.dart';
 import '../chat/chat_screen.dart';
 import '../matches/match_details_screen.dart';
 import '../post/post_item_screen.dart';
+import '../../widgets/admin/admin_celebration_overlay.dart';
+import '../../widgets/async_state_view.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../../widgets/app_image.dart';
 import '../../widgets/claim_status_banner.dart';
 import '../../widgets/serial_badge.dart';
@@ -61,7 +64,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to select photo: $e'), backgroundColor: AppColors.danger),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to select photo. Please try again.')), backgroundColor: AppColors.danger),
       );
     }
   }
@@ -81,7 +84,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error accepting turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error accepting turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -101,7 +104,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error declining turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error declining turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -130,17 +133,17 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
           _turnoverEvidenceFile = null;
           _turnoverEvidenceBytes = null;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Turnover completed! Post updated to show item is at the office.'),
-            backgroundColor: AppColors.success,
-          ),
+        AdminCelebrationFeedback.show(
+          context,
+          title: 'Turnover Completed!',
+          subtitle: 'Custody passed to the office — post updated to "At the office".',
+          color: AdminTokens.teal,
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error completing turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error completing turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -195,7 +198,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to open chat: $e')),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to open chat. Please try again.'))),
       );
     }
   }
@@ -263,7 +266,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete post: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to delete post. Please try again.')), backgroundColor: AppColors.danger),
         );
         setState(() => _isUpdating = false);
       }
@@ -331,7 +334,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to flag post: $e'), backgroundColor: AppColors.danger),
+            SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to flag post. Please try again.')), backgroundColor: AppColors.danger),
           );
         }
       } finally {
@@ -354,7 +357,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to unflag: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to unflag. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -372,18 +375,29 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
       stream: _firestoreService.streamItemById(widget.itemId),
       initialData: widget.initialItem,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Scaffold(
+            backgroundColor: AdminTokens.canvas,
+            appBar: AppBar(title: const Text('Item Details')),
+            body: AsyncErrorState(
+              title: 'Unable to load item details',
+              message: friendlyErrorMessage(snapshot.error),
+              onRetry: () => setState(() {}),
+            ),
+          );
+        }
         final item = snapshot.data;
 
         if (snapshot.connectionState == ConnectionState.waiting && item == null) {
           return const Scaffold(
-            backgroundColor: AppColors.background,
+            backgroundColor: AdminTokens.canvas,
             body: Center(child: CircularProgressIndicator()),
           );
         }
 
         if (item == null) {
           return Scaffold(
-            backgroundColor: AppColors.background,
+            backgroundColor: AdminTokens.canvas,
             appBar: AppBar(title: const Text('Item Not Found')),
             body: const Center(
               child: Text(
@@ -398,7 +412,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
         final dateFormat = DateFormat('MMMM dd, yyyy • h:mm a');
 
         return Scaffold(
-          backgroundColor: AppColors.background,
+          backgroundColor: AdminTokens.canvas,
           appBar: AppBar(
             backgroundColor: AppColors.surfaceWhite,
             surfaceTintColor: Colors.transparent,

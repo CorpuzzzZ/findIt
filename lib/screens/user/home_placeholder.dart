@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../models/claim_model.dart';
 import '../../models/item_model.dart';
+import '../../models/match_model.dart';
+import '../../providers/app_navigation_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
+import '../../services/matching_engine_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../items/item_details_screen.dart';
 import '../post/post_item_screen.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
+import '../../widgets/admin/admin_tactile.dart';
 import '../../widgets/app_image.dart';
-import '../../widgets/serial_badge.dart';
 
 class UserHomePlaceholder extends StatefulWidget {
   const UserHomePlaceholder({super.key});
@@ -187,7 +192,7 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
         return StatefulBuilder(
           builder: (context, setSheetState) {
             return SafeArea(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -246,6 +251,25 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
                     ),
                     const SizedBox(height: AppSpacing.md),
 
+                    // Category
+                    const Text('Category', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: categories.map((cat) {
+                        return ChoiceChip(
+                          label: Text(cat),
+                          selected: _selectedCategory == cat,
+                          onSelected: (_) {
+                            setState(() => _selectedCategory = cat);
+                            setSheetState(() {});
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
                     // Date Range
                     const Text('Date Reported / Incident', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                     const SizedBox(height: AppSpacing.xs),
@@ -296,9 +320,99 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
     );
   }
 
+  Widget _buildOwnerHighlightBanner(String? userId) {
+    if (userId == null || userId.isEmpty) return const SizedBox.shrink();
+    return StreamBuilder<List<ClaimModel>>(
+      stream: _firestoreService.streamClaims(claimantId: userId),
+      builder: (context, claimsSnap) {
+        final readyCount = (claimsSnap.data ?? const <ClaimModel>[])
+            .where((c) => c.status == ClaimStatus.verified && c.returnedAt == null)
+            .length;
+        return StreamBuilder<List<MatchModel>>(
+          stream: MatchingEngineService().streamMatchesForUser(userId),
+          builder: (context, matchSnap) {
+            final matchCount = (matchSnap.data ?? const <MatchModel>[])
+                .where((m) => m.lostUserId == userId)
+                .length;
+            if (readyCount == 0 && matchCount == 0) {
+              return const SizedBox.shrink();
+            }
+            final isReady = readyCount > 0;
+            final accent = isReady ? AdminTokens.success : AdminTokens.primary;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: AdminTactile(
+                onTap: () {
+                  try {
+                    context.read<AppNavigationProvider>().setUserTabIndex(1);
+                  } catch (_) {}
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.09),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: accent.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          isReady ? Icons.verified_rounded : Icons.auto_awesome_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isReady
+                                  ? '$readyCount item${readyCount == 1 ? '' : 's'} ready to claim!'
+                                  : '$matchCount possible match${matchCount == 1 ? '' : 'es'} found',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: accent,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            const Text(
+                              'Tap to view in Matches and coordinate handover',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: AdminTokens.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: accent),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Column(
+    final currentUserId = context.watch<AuthProvider>().currentUser?.id;
+    return Container(
+      color: AdminTokens.canvas,
+      child: Column(
       children: [
         // Top Filter & Search Section (UC-05)
         Container(
@@ -362,7 +476,7 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
               ),
               const SizedBox(height: AppSpacing.sm),
 
-              // Type Filters: All, Lost, Found
+              // Type Filters: All Items, Lost, Found (single visible filter row)
               Row(
                 children: [
                   _buildTypeTab('All Items', null),
@@ -376,141 +490,17 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
                       onTap: _resetFilters,
                       child: const Text(
                         'Clear all',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary),
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AdminTokens.primary),
                       ),
                     ),
                   ],
                 ],
               ),
-              const SizedBox(height: AppSpacing.sm),
-
-              // Categories Horizontal Scroll
-              SizedBox(
-                height: 32,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: categories.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (context, idx) {
-                    final cat = categories[idx];
-                    final isSelected = _selectedCategory == cat;
-                    return GestureDetector(
-                      onTap: () => setState(() => _selectedCategory = cat),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isSelected ? AppColors.primary : AppColors.surfaceVariant,
-                          borderRadius: BorderRadius.circular(AppSpacing.chipRadius),
-                        ),
-                        child: Text(
-                          cat,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected ? AppColors.surfaceWhite : AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-
-              // Location & Date Filter Chips
-              SizedBox(
-                height: 28,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    // Date Filter Pill
-                    PopupMenuButton<String>(
-                      onSelected: (val) => setState(() => _selectedDateFilter = val),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusMd)),
-                      itemBuilder: (ctx) => dateFilters.map((df) {
-                        return PopupMenuItem(value: df, child: Text(df));
-                      }).toList(),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: _selectedDateFilter != 'All Time' ? AppColors.primarySurface : Colors.transparent,
-                          borderRadius: BorderRadius.circular(AppSpacing.chipRadius),
-                          border: Border.all(
-                            color: _selectedDateFilter != 'All Time' ? AppColors.primary : AppColors.borderLight,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.calendar_today_outlined,
-                              size: 11,
-                              color: _selectedDateFilter != 'All Time' ? AppColors.primary : AppColors.inactiveGrey,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _selectedDateFilter,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: _selectedDateFilter != 'All Time' ? FontWeight.w700 : FontWeight.w500,
-                                color: _selectedDateFilter != 'All Time' ? AppColors.primary : AppColors.textSecondary,
-                              ),
-                            ),
-                            const Icon(Icons.arrow_drop_down, size: 14, color: AppColors.inactiveGrey),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // Location Filter Chips
-                    ...locations.map((loc) {
-                      final isSelected = _selectedLocation == loc;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _selectedLocation = loc),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: isSelected ? AppColors.primaryDark : Colors.transparent,
-                              borderRadius: BorderRadius.circular(AppSpacing.chipRadius),
-                              border: Border.all(
-                                color: isSelected ? AppColors.primaryDark : AppColors.borderLight,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (loc != 'All') ...[
-                                  Icon(
-                                    Icons.place_outlined,
-                                    size: 11,
-                                    color: isSelected ? AppColors.surfaceWhite : AppColors.inactiveGrey,
-                                  ),
-                                  const SizedBox(width: 3),
-                                ],
-                                Text(
-                                  loc == 'All' ? 'All Locations' : loc,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                                    color: isSelected ? AppColors.surfaceWhite : AppColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
-        const Divider(height: 1),
+        const Divider(height: 1, color: AdminTokens.border),
+        _buildOwnerHighlightBanner(currentUserId),
 
         // Real-Time Feed
         Expanded(
@@ -599,32 +589,42 @@ class _UserHomePlaceholderState extends State<UserHomePlaceholder> {
                 );
               }
 
-              return ListView.separated(
-                padding: const EdgeInsets.all(AppSpacing.md),
-                itemCount: filteredItems.length,
-                separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
-                itemBuilder: (context, index) {
-                  final item = filteredItems[index];
-                  return _ItemFeedCard(
-                    item: item,
-                    statusColor: _getStatusColor(item.status),
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ItemDetailsScreen(
-                            itemId: item.id,
-                            initialItem: item,
+              return RefreshIndicator(
+                color: AdminTokens.primary,
+                onRefresh: () async => setState(() {}),
+                child: GridView.builder(
+                  padding: const EdgeInsets.all(16),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.56,
+                  ),
+                  itemCount: filteredItems.length,
+                  itemBuilder: (context, index) {
+                    final item = filteredItems[index];
+                    return _ItemFeedCard(
+                      item: item,
+                      statusColor: _getStatusColor(item.status),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ItemDetailsScreen(
+                              itemId: item.id,
+                              initialItem: item,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  );
-                },
+                        );
+                      },
+                    );
+                  },
+                ),
               );
             },
           ),
         ),
       ],
+    ),
     );
   }
 
@@ -671,171 +671,202 @@ class _ItemFeedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dateFormat = DateFormat('MMM dd, yyyy');
+    final isPossibleMatch = item.status == ItemStatus.possibleMatch;
 
-    return InkWell(
+    return AdminTactile(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
       child: Container(
-        padding: const EdgeInsets.all(AppSpacing.md),
         decoration: BoxDecoration(
-          color: AppColors.surfaceWhite,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          border: Border.all(color: AppColors.borderLight),
+          color: AdminTokens.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AdminTokens.border),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.02),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
+              color: AdminTokens.textPrimary.withValues(alpha: 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
             ),
           ],
         ),
-        child: Row(
+        clipBehavior: Clip.antiAlias,
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Thumbnail Image or Category Icon
-            ClipRRect(
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              child: Container(
-                width: 76,
-                height: 76,
-                color: item.isLost
-                    ? AppColors.danger.withValues(alpha: 0.08)
-                    : AppColors.primarySurface,
-                child: item.photoUrls.isNotEmpty
-                    ? AppImage(
-                        url: item.photoUrls.first,
-                        fit: BoxFit.cover,
-                        errorWidget: Icon(
-                          item.isLost ? Icons.search_rounded : Icons.inventory_2_rounded,
-                          color: item.isLost ? AppColors.danger : AppColors.primary,
-                          size: 32,
-                        ),
-                      )
-                    : Icon(
-                        item.isLost ? Icons.search_rounded : Icons.inventory_2_rounded,
-                        color: item.isLost ? AppColors.danger : AppColors.primary,
-                        size: 32,
-                      ),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-
-            // Item Details
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            // Dominant Photo at fixed aspect ratio with LOST/FOUND chip on top corner
+            AspectRatio(
+              aspectRatio: 1.05,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  // Badges
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: item.isLost
-                              ? AppColors.danger.withValues(alpha: 0.1)
-                              : AppColors.success.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          item.isLost ? 'LOST' : 'FOUND',
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            color: item.isLost ? AppColors.danger : AppColors.success,
-                            letterSpacing: 0.5,
+                  Container(
+                    color: item.isLost
+                        ? AdminTokens.dangerTint.withValues(alpha: 0.45)
+                        : AdminTokens.primaryTint,
+                    child: item.photoUrls.isNotEmpty
+                        ? AppImage(
+                            url: item.photoUrls.first,
+                            fit: BoxFit.cover,
+                            errorWidget: Icon(
+                              item.isLost
+                                  ? Icons.search_rounded
+                                  : Icons.inventory_2_outlined,
+                              color: item.isLost
+                                  ? AdminTokens.danger
+                                  : AdminTokens.primary,
+                              size: 36,
+                            ),
+                          )
+                        : Icon(
+                            item.isLost
+                                ? Icons.search_rounded
+                                : Icons.inventory_2_outlined,
+                            color: item.isLost
+                                ? AdminTokens.danger
+                                : AdminTokens.primary,
+                            size: 36,
                           ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          item.status.displayName,
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                            color: statusColor,
-                          ),
-                        ),
-                      ),
-                      if (item.matchedCount > 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF7048E8).withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.auto_awesome_rounded, size: 10, color: Color(0xFF7048E8)),
-                              const SizedBox(width: 2),
-                              Text(
-                                '${item.matchedCount} match${item.matchedCount > 1 ? 'es' : ''}',
-                                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFF7048E8)),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (item.isHoldingOffice)
-                        const Icon(Icons.business_center_rounded, size: 12, color: AppColors.primary),
-                    ],
                   ),
-                  const SizedBox(height: 4),
-
-                  // Title
-                  Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textHeading,
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: item.isLost
+                            ? AdminTokens.danger
+                            : AdminTokens.success,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        item.isLost ? 'LOST' : 'FOUND',
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
                     ),
                   ),
-                  if (item.isFound && (item.serialNumber?.isNotEmpty ?? false)) ...[
-                    const SizedBox(height: 3),
-                    SerialBadge(serialNumber: item.serialNumber, compact: true),
-                  ],
-                  const SizedBox(height: 2),
-
-                  // Category
-                  Text(
-                    item.category,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                  ),
-                  const SizedBox(height: 4),
-
-                  // Location & Date
-                  Row(
-                    children: [
-                      const Icon(Icons.place_outlined, size: 12, color: AppColors.inactiveGrey),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        child: Text(
-                          item.location,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, color: AppColors.inactiveGrey),
+                  if (item.isHoldingOffice)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: AdminTokens.surface.withValues(alpha: 0.92),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.business_center_rounded,
+                          size: 13,
+                          color: AdminTokens.primary,
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        dateFormat.format(item.incidentDateTime),
-                        style: const TextStyle(fontSize: 11, color: AppColors.inactiveGrey),
-                      ),
-                    ],
-                  ),
+                    ),
                 ],
+              ),
+            ),
+
+            // Card Details: Title -> Category & Location -> Date -> Badges
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 9, 10, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AdminTokens.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${item.category} • ${item.location}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AdminTokens.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      dateFormat.format(item.incidentDateTime),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: AdminTokens.textMuted,
+                      ),
+                    ),
+                    const Spacer(),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        if (isPossibleMatch)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AdminTokens.purpleTint,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: const Text(
+                              'Possible match',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: AdminTokens.purple,
+                              ),
+                            ),
+                          ),
+                        if (item.matchedCount > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AdminTokens.purpleTint,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 9.5,
+                                  color: AdminTokens.purple,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  '${item.matchedCount} match${item.matchedCount > 1 ? 'es' : ''}',
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AdminTokens.purple,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

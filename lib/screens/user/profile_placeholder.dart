@@ -1,24 +1,48 @@
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/claim_model.dart';
+import '../../models/item_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../repositories/app_config_repository.dart';
 import '../../services/firestore_service.dart';
+import '../../services/gamification_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
+import '../../widgets/async_state_view.dart';
+import '../../widgets/user/user_gamification.dart';
 import '../claims/claims_to_review_screen.dart';
 import '../claims/my_claims_screen.dart';
 import 'my_posts_screen.dart';
 
-class UserProfilePlaceholder extends StatelessWidget {
+class UserProfilePlaceholder extends StatefulWidget {
   const UserProfilePlaceholder({super.key});
+
+  @override
+  State<UserProfilePlaceholder> createState() => _UserProfilePlaceholderState();
+}
+
+class _UserProfilePlaceholderState extends State<UserProfilePlaceholder> {
+  String? _syncedUserId;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final user = context.read<AuthProvider>().currentUser;
+    if (user != null && const AppConfigRepository().isFirebaseReady && _syncedUserId != user.id) {
+      _syncedUserId = user.id;
+      GamificationService().syncUserFinderGamification(user.id).catchError((_) {});
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final authProvider = context.watch<AuthProvider>();
     final user = authProvider.currentUser;
 
-    return SingleChildScrollView(
+    return Container(
+      color: AdminTokens.canvas,
+      child: SingleChildScrollView(
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -77,6 +101,106 @@ class UserProfilePlaceholder extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.lg),
 
+          if (user != null && const AppConfigRepository().isFirebaseReady) ...[
+            StreamBuilder<List<ItemModel>>(
+              stream: FirestoreService().streamUserOwnItems(user.id),
+              builder: (context, itemsSnap) {
+                return StreamBuilder<List<ClaimModel>>(
+                  stream: FirestoreService().streamClaims(finderUserId: user.id),
+                  builder: (context, claimsSnap) {
+                    if (itemsSnap.hasError || claimsSnap.hasError) {
+                      return AsyncErrorState(
+                        title: 'Unable to load finder stats',
+                        message: friendlyErrorMessage(itemsSnap.error ?? claimsSnap.error),
+                        onRetry: () => setState(() {}),
+                      );
+                    }
+                    final stats = UserFinderStats.compute(
+                      ownItems: itemsSnap.data ?? const [],
+                      reviewClaims: claimsSnap.data ?? const [],
+                      persistedReunionsHelped: user.reunionsHelped,
+                      persistedBadges: user.earnedBadges,
+                    );
+                    return Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AdminTokens.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AdminTokens.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: AdminTokens.successTint,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.handshake_rounded,
+                                  color: AdminTokens.success,
+                                  size: 20,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${stats.reunionsHelped} Reunion${stats.reunionsHelped == 1 ? '' : 's'} Helped',
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminTokens.textPrimary,
+                                      ),
+                                    ),
+                                    const Text(
+                                      'Community recognition for returning found items',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: AdminTokens.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AdminTokens.primaryTint,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${stats.earnedCount}/${stats.badges.length} badges',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: AdminTokens.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          FinderBadgesGrid(badges: stats.badges),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+
           // Menu Options
           Material(
             color: AppColors.surfaceWhite,
@@ -125,7 +249,7 @@ class UserProfilePlaceholder extends StatelessWidget {
                   },
                 ),
                 const Divider(height: 1),
-                if (user != null && Firebase.apps.isNotEmpty)
+                if (user != null && const AppConfigRepository().isFirebaseReady)
                   StreamBuilder<List<ClaimModel>>(
                     stream: FirestoreService().streamClaims(finderUserId: user.id),
                     builder: (context, snapshot) {
@@ -178,6 +302,7 @@ class UserProfilePlaceholder extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 

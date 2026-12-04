@@ -17,10 +17,14 @@ class StorageService {
     required Uint8List bytes,
     required String path,
     String contentType = 'image/jpeg',
+    Map<String, String>? customMetadata,
   }) async {
     try {
       final ref = _storage.ref().child(path);
-      final metadata = SettableMetadata(contentType: contentType);
+      final metadata = SettableMetadata(
+        contentType: contentType,
+        customMetadata: customMetadata,
+      );
       final uploadTask = ref.putData(bytes, metadata);
       // Bound the upload with a 20-second timeout to prevent indefinite hangs
       final snapshot = await uploadTask.timeout(const Duration(seconds: 20));
@@ -54,13 +58,24 @@ class StorageService {
   Future<String> uploadClaimProofPhoto({
     required XFile file,
     required String claimantId,
+    String? finderUserId,
+    bool isHoldingOffice = false,
   }) async {
     final bytes = await file.readAsBytes();
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final sanitizedName = file.name.replaceAll(RegExp(r'[^a-zA-Z0-9_\.]'), '_');
     final path = 'claims/$claimantId/${timestamp}_$sanitizedName';
     final mime = file.mimeType ?? 'image/jpeg';
-    return uploadImageBytes(bytes: bytes, path: path, contentType: mime);
+    return uploadImageBytes(
+      bytes: bytes,
+      path: path,
+      contentType: mime,
+      customMetadata: {
+        'claimantId': claimantId,
+        if (finderUserId != null && finderUserId.isNotEmpty) 'finderUserId': finderUserId,
+        'isHoldingOffice': isHoldingOffice ? 'true' : 'false',
+      },
+    );
   }
 
   // Upload return evidence photo (documentation of physical handover)

@@ -2,8 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -12,19 +11,24 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
   Timer? _timer;
   bool _minDelayPassed = false;
   bool _navigated = false;
+  late final AnimationController _entranceController;
 
   @override
   void initState() {
     super.initState();
+    _entranceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+    )..forward();
+
     _timer = Timer(const Duration(milliseconds: 2000), () {
       if (mounted) {
-        setState(() {
-          _minDelayPassed = true;
-        });
+        setState(() => _minDelayPassed = true);
         _tryNavigate();
       }
     });
@@ -42,8 +46,8 @@ class _SplashScreenState extends State<SplashScreen> {
     if (_navigated || !_minDelayPassed || !mounted) return;
 
     final auth = context.read<AuthProvider>();
-    // Wait until auth has resolved
-    if (auth.status == AuthStatus.uninitialized || auth.status == AuthStatus.loading) {
+    if (auth.status == AuthStatus.uninitialized ||
+        auth.status == AuthStatus.loading) {
       return;
     }
 
@@ -63,60 +67,82 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _entranceController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     context.watch<AuthProvider>();
+    final reduce = AdminMotion.reduceMotion(context);
+    final curved = CurvedAnimation(
+      parent: _entranceController,
+      curve: AdminMotion.easeOut,
+    );
 
     return Scaffold(
-      backgroundColor: AppColors.primary,
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 84,
-              height: 84,
-              decoration: BoxDecoration(
-                color: AppColors.primaryDark,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.18),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
+      backgroundColor: AdminTokens.primary,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [AdminTokens.primary, AdminTokens.primaryDeep],
+          ),
+        ),
+        child: Center(
+          child: AnimatedBuilder(
+            animation: curved,
+            builder: (context, child) {
+              final t = curved.value;
+              final scale = reduce ? 1.0 : (0.95 + 0.05 * t);
+              return Opacity(
+                opacity: t,
+                child: Transform.scale(scale: scale, child: child),
+              );
+            },
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 88,
+                  height: 88,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.28),
+                      width: 1.5,
+                    ),
                   ),
-                ],
-              ),
-              child: const Icon(
-                Icons.search_rounded,
-                color: AppColors.surfaceWhite,
-                size: 48,
-              ),
+                  child: const Icon(
+                    Icons.search_rounded,
+                    color: Colors.white,
+                    size: 46,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'FindIt',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 34,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.6,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Reuniting what matters',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: AppSpacing.lg),
-            const Text(
-              'FindIt',
-              style: TextStyle(
-                color: AppColors.surfaceWhite,
-                fontSize: 34,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            const Text(
-              'Find what was lost',
-              style: TextStyle(
-                color: AppColors.primarySurface,
-                fontSize: 16,
-                fontWeight: FontWeight.w400,
-                letterSpacing: 0.1,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

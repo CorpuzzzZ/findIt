@@ -190,6 +190,10 @@ class ClaimModel {
     return isAdmin;
   }
 
+  factory ClaimModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
+    return ClaimModel.fromMap(doc.data() ?? const {}, doc.id);
+  }
+
   factory ClaimModel.fromMap(Map<String, dynamic> map, String documentId) {
     return ClaimModel(
       id: documentId,

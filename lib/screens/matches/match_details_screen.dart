@@ -11,7 +11,9 @@ import '../../theme/app_spacing.dart';
 import '../claims/submit_claim_screen.dart';
 import '../chat/chat_screen.dart';
 import '../items/item_details_screen.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/async_state_view.dart';
 import '../../widgets/claim_status_banner.dart';
 import '../../widgets/serial_badge.dart';
 
@@ -62,7 +64,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error loading item details: $e')),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to load item details. Please try again.'))),
       );
     } finally {
       if (mounted) setState(() => _isClaiming = false);
@@ -113,7 +115,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to open chat: $e')),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to open chat. Please try again.'))),
       );
     }
   }
@@ -159,7 +161,10 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to dismiss match: $e'), backgroundColor: AppColors.danger),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallback: 'Unable to dismiss match. Please try again.')),
+            backgroundColor: AppColors.danger,
+          ),
         );
         setState(() => _isDismissing = false);
       }
@@ -173,7 +178,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
     final dateFormat = DateFormat('MMM dd, yyyy • h:mm a');
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: AppBar(
         backgroundColor: AppColors.surfaceWhite,
         surfaceTintColor: Colors.transparent,

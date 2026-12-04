@@ -6,10 +6,10 @@ import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../items/item_details_screen.dart';
 import '../post/post_item_screen.dart';
 import '../../widgets/app_image.dart';
-import '../../widgets/serial_badge.dart';
 
 class MyPostsScreen extends StatefulWidget {
   const MyPostsScreen({super.key});
@@ -61,14 +61,14 @@ class _MyPostsScreenState extends State<MyPostsScreen> with SingleTickerProvider
 
     if (user == null) {
       return Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: AdminTokens.canvas,
         appBar: AppBar(title: const Text('My Posts')),
         body: const Center(child: Text('Please log in to view your posts.')),
       );
     }
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: AppBar(
         backgroundColor: AppColors.surfaceWhite,
         surfaceTintColor: Colors.transparent,
@@ -291,8 +291,6 @@ class _MyPostsScreenState extends State<MyPostsScreen> with SingleTickerProvider
                                       ],
                                     ),
                                   ),
-                                if (item.isFound && (item.serialNumber?.isNotEmpty ?? false))
-                                  SerialBadge(serialNumber: item.serialNumber, compact: true),
                               ],
                             ),
                             const SizedBox(height: 4),

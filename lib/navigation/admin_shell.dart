@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/item_model.dart';
 import '../providers/app_navigation_provider.dart';
-import '../theme/app_colors.dart';
-import '../theme/app_spacing.dart';
+import '../widgets/admin/admin_design_tokens.dart';
 import '../widgets/findit_app_bar.dart';
 import '../screens/admin/home_placeholder.dart';
 import '../screens/admin/admin_reports_screen.dart';
@@ -28,7 +27,7 @@ class AdminShell extends StatelessWidget {
     ];
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: const FindItAppBar(
         showBrandLogo: true,
         showAdminAvatar: true,
@@ -38,15 +37,11 @@ class AdminShell extends StatelessWidget {
         children: pages,
       ),
       bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: AppColors.surfaceWhite,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06),
-              offset: const Offset(0, -2),
-              blurRadius: 10,
-            ),
-          ],
+        decoration: const BoxDecoration(
+          color: AdminTokens.surface,
+          border: Border(
+            top: BorderSide(color: AdminTokens.border, width: 1),
+          ),
         ),
         child: SafeArea(
           child: SizedBox(
@@ -65,8 +60,8 @@ class AdminShell extends StatelessWidget {
                 _buildNavItem(
                   context: context,
                   index: 1,
-                  icon: Icons.assignment_outlined,
-                  activeIcon: Icons.assignment_rounded,
+                  icon: Icons.inventory_2_outlined,
+                  activeIcon: Icons.inventory_2_rounded,
                   label: 'Reports',
                   isSelected: currentIndex == 1,
                 ),
@@ -122,23 +117,34 @@ class AdminShell extends StatelessWidget {
     VoidCallback? onTapOverride,
   }) {
     final navProvider = context.read<AppNavigationProvider>();
-    final color = isSelected ? AppColors.primary : AppColors.inactiveGrey;
+    final color = isSelected ? AdminTokens.primary : AdminTokens.textMuted;
 
     return InkWell(
       onTap: onTapOverride ?? () => navProvider.setAdminTabIndex(index),
-      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              isSelected ? activeIcon : icon,
-              color: color,
-              size: 24,
+            AnimatedContainer(
+              duration: AdminMotion.reduceMotion(context)
+                  ? Duration.zero
+                  : AdminMotion.pressDuration,
+              curve: AdminMotion.easeOut,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              decoration: BoxDecoration(
+                color: isSelected ? AdminTokens.primaryTint : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Icon(
+                isSelected ? activeIcon : icon,
+                color: color,
+                size: 21,
+              ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Text(
               label,
               style: TextStyle(

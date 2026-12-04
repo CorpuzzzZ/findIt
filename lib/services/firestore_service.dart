@@ -16,6 +16,7 @@ class FirestoreService {
   CollectionReference get _chatsCollection => _firestore.collection('chats');
   CollectionReference get _usersCollection => _firestore.collection('users');
   CollectionReference get _auditLogsCollection => _firestore.collection('audit_logs');
+  CollectionReference get _pushQueueCollection => _firestore.collection('push_queue');
 
   // ==================== ITEMS ====================
 
@@ -323,6 +324,18 @@ class FirestoreService {
   /// sequential serial number; lost items never receive a serial number.
   Future<String> createItem(ItemModel item) async {
     final data = item.toMap();
+    final privatePayload = <String, dynamic>{
+      'userId': item.userId,
+      if (item.privateDetails != null) 'privateDetails': item.privateDetails,
+      if (item.lockScreenDetails != null) 'lockScreenDetails': item.lockScreenDetails,
+      if (item.contactDetails != null) 'contactDetails': item.contactDetails,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    data.remove('privateDetails');
+    data.remove('lockScreenDetails');
+    data.remove('contactDetails');
+    data['createdAt'] = FieldValue.serverTimestamp();
+    data['updatedAt'] = FieldValue.serverTimestamp();
     if (item.isFound) {
       data['serialNumber'] =
           (item.serialNumber != null && item.serialNumber!.isNotEmpty)
@@ -332,15 +345,48 @@ class FirestoreService {
       data['serialNumber'] = null;
     }
     final docRef = await _itemsCollection.add(data);
+    if (item.privateDetails != null ||
+        item.lockScreenDetails != null ||
+        item.contactDetails != null) {
+      try {
+        await _itemsCollection
+            .doc(docRef.id)
+            .collection('private')
+            .doc('details')
+            .set(privatePayload);
+      } catch (_) {}
+    }
+    if (item.isFound && item.userId.isNotEmpty) {
+      try {
+        await syncUserFinderGamification(item.userId);
+      } catch (_) {}
+    }
     return docRef.id;
   }
 
   /// Update an existing item report (serialNumber is system-owned and immutable).
   Future<void> updateItem(ItemModel item) async {
     final data = item.toMap();
+    final privatePayload = <String, dynamic>{
+      'userId': item.userId,
+      'privateDetails': item.privateDetails,
+      'lockScreenDetails': item.lockScreenDetails,
+      'contactDetails': item.contactDetails,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
     data.remove('serialNumber');
-    data['updatedAt'] = Timestamp.now();
+    data.remove('privateDetails');
+    data.remove('lockScreenDetails');
+    data.remove('contactDetails');
+    data['updatedAt'] = FieldValue.serverTimestamp();
     await _itemsCollection.doc(item.id).update(data);
+    try {
+      await _itemsCollection
+          .doc(item.id)
+          .collection('private')
+          .doc('details')
+          .set(privatePayload, SetOptions(merge: true));
+    } catch (_) {}
   }
 
   /// Update item status following the strict ordered flow:
@@ -421,11 +467,33 @@ class FirestoreService {
     return next;
   }
 
-  /// Get item by ID
+  /// Fetch confidential item details (owner & admin only per Firestore rules).
+  Future<Map<String, dynamic>?> getItemPrivateDetails(String itemId) async {
+    try {
+      final privDoc = await _itemsCollection
+          .doc(itemId)
+          .collection('private')
+          .doc('details')
+          .get();
+      if (privDoc.exists && privDoc.data() != null) {
+        return privDoc.data()!;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Get item by ID (hydrates confidential details if caller is owner/admin).
   Future<ItemModel?> getItemById(String itemId) async {
     final doc = await _itemsCollection.doc(itemId).get();
     if (doc.exists && doc.data() != null) {
-      return ItemModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      final data = Map<String, dynamic>.from(doc.data() as Map<String, dynamic>);
+      final priv = await getItemPrivateDetails(itemId);
+      if (priv != null) {
+        data['privateDetails'] ??= priv['privateDetails'];
+        data['lockScreenDetails'] ??= priv['lockScreenDetails'];
+        data['contactDetails'] ??= priv['contactDetails'];
+      }
+      return ItemModel.fromMap(data, doc.id);
     }
     return null;
   }
@@ -551,7 +619,33 @@ class FirestoreService {
   }
 
   Future<String> submitClaim(ClaimModel claim) async {
-    final docRef = await _claimsCollection.add(claim.toMap());
+    final data = claim.toMap();
+    final privateEvidence = <String, dynamic>{
+      'claimantId': claim.claimantId,
+      'finderUserId': claim.finderUserId,
+      'isHoldingOffice': claim.isHoldingOffice,
+      if (claim.marksOrScratches != null) 'marksOrScratches': claim.marksOrScratches,
+      if (claim.brandOrColorDetails != null) 'brandOrColorDetails': claim.brandOrColorDetails,
+      if (claim.contentsInside != null) 'contentsInside': claim.contentsInside,
+      if (claim.lockCodeOrPasscode != null) 'lockCodeOrPasscode': claim.lockCodeOrPasscode,
+      'proofPhotoUrls': claim.proofPhotoUrls,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    data.remove('marksOrScratches');
+    data.remove('brandOrColorDetails');
+    data.remove('contentsInside');
+    data.remove('lockCodeOrPasscode');
+    data.remove('proofPhotoUrls');
+    data['createdAt'] = FieldValue.serverTimestamp();
+    data['updatedAt'] = FieldValue.serverTimestamp();
+    final docRef = await _claimsCollection.add(data);
+    try {
+      await _claimsCollection
+          .doc(docRef.id)
+          .collection('private')
+          .doc('evidence')
+          .set(privateEvidence);
+    } catch (_) {}
 
     // Advance item status to Claimed if currently reported or possibleMatch
     try {
@@ -668,10 +762,36 @@ class FirestoreService {
     } catch (_) {}
   }
 
+  /// Fetch private claim evidence (claimant, finder, or admin for office-held items).
+  Future<Map<String, dynamic>?> getClaimPrivateEvidence(String claimId) async {
+    try {
+      final privDoc = await _claimsCollection
+          .doc(claimId)
+          .collection('private')
+          .doc('evidence')
+          .get();
+      if (privDoc.exists && privDoc.data() != null) {
+        return privDoc.data()!;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<ClaimModel?> getClaimById(String claimId) async {
     final doc = await _claimsCollection.doc(claimId).get();
     if (doc.exists && doc.data() != null) {
-      return ClaimModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+      final data = Map<String, dynamic>.from(doc.data() as Map<String, dynamic>);
+      final priv = await getClaimPrivateEvidence(claimId);
+      if (priv != null) {
+        data['marksOrScratches'] ??= priv['marksOrScratches'];
+        data['brandOrColorDetails'] ??= priv['brandOrColorDetails'];
+        data['contentsInside'] ??= priv['contentsInside'];
+        data['lockCodeOrPasscode'] ??= priv['lockCodeOrPasscode'];
+        if ((data['proofPhotoUrls'] as List?)?.isEmpty ?? true) {
+          data['proofPhotoUrls'] = priv['proofPhotoUrls'] ?? const [];
+        }
+      }
+      return ClaimModel.fromMap(data, doc.id);
     }
     return null;
   }
@@ -704,6 +824,11 @@ class FirestoreService {
         referenceId: claim.id,
       );
     } catch (_) {}
+    if (claim.finderUserId.isNotEmpty) {
+      try {
+        await syncUserFinderGamification(claim.finderUserId);
+      } catch (_) {}
+    }
   }
 
   /// Marks the current handover attempt as missed ("Owner did not show").
@@ -940,6 +1065,9 @@ class FirestoreService {
           referenceId: claim.id,
         );
       } catch (_) {}
+      try {
+        await syncUserFinderGamification(claim.finderUserId);
+      } catch (_) {}
     }
   }
 
@@ -1040,6 +1168,9 @@ class FirestoreService {
           type: NotificationType.match,
           referenceId: item.id,
         );
+      } catch (_) {}
+      try {
+        await syncUserFinderGamification(item.userId);
       } catch (_) {}
     }
   }
@@ -1640,6 +1771,26 @@ class FirestoreService {
         createdAt: DateTime.now(),
       );
       await _notificationsCollection.add(notif.toMap());
+      try {
+        final userDoc = await _usersCollection.doc(userId).get();
+        final data = userDoc.data() as Map<String, dynamic>?;
+        final tokens = (data?['fcmTokens'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (tokens.isNotEmpty) {
+          await _pushQueueCollection.add({
+            'userId': userId,
+            'tokens': tokens,
+            'title': title,
+            'body': body,
+            'type': type.name,
+            'referenceId': referenceId,
+            'createdAt': Timestamp.now(),
+            'status': 'pending',
+          });
+        }
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -1660,5 +1811,117 @@ class FirestoreService {
       }
       await batch.commit();
     }
+  }
+
+  // ==================== GAMIFICATION ====================
+
+  /// Recompute and persist a finder's reunionsHelped count and earnedBadges
+  /// in users/{userId}, preserving existing earnedAt timestamps and actions.
+  Future<void> syncUserFinderGamification(String userId) async {
+    if (userId.isEmpty) return;
+    final itemsSnap = await _itemsCollection.where('userId', isEqualTo: userId).get();
+    final claimsSnap = await _claimsCollection.where('finderUserId', isEqualTo: userId).get();
+    final userDoc = await _usersCollection.doc(userId).get();
+
+    final ownItems = itemsSnap.docs
+        .map((d) => ItemModel.fromMap(d.data() as Map<String, dynamic>, d.id))
+        .toList();
+    final reviewClaims = claimsSnap.docs
+        .map((d) => ClaimModel.fromMap(d.data() as Map<String, dynamic>, d.id))
+        .toList();
+
+    final existingUser = userDoc.exists && userDoc.data() != null
+        ? UserModel.fromMap(userDoc.data() as Map<String, dynamic>, userDoc.id)
+        : null;
+    final existingBadges = existingUser?.earnedBadges ?? const <String, EarnedBadgeRecord>{};
+
+    final returnedByItem = <String, ({DateTime date, String title})>{};
+    for (final c in reviewClaims) {
+      if (c.returnedAt != null) {
+        final existing = returnedByItem[c.itemId];
+        if (existing == null || c.returnedAt!.isBefore(existing.date)) {
+          returnedByItem[c.itemId] = (
+            date: c.returnedAt!,
+            title: c.itemTitle.isNotEmpty ? c.itemTitle : 'an item',
+          );
+        }
+      }
+    }
+    for (final i in ownItems) {
+      if (i.isFound && i.status == ItemStatus.returned) {
+        returnedByItem.putIfAbsent(
+          i.id,
+          () => (
+            date: i.updatedAt ?? i.createdAt,
+            title: i.title.isNotEmpty ? i.title : 'an item',
+          ),
+        );
+      }
+    }
+    final sortedReturns = returnedByItem.values.toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final reunionsHelped = sortedReturns.length;
+
+    final foundItems = ownItems.where((i) => i.isFound).toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final completedTurnovers = <({DateTime date, String title})>[
+      for (final i in ownItems)
+        if (i.isFound && i.turnoverStatus == TurnoverStatus.completed)
+          (
+            date: i.turnoverCompletedAt ?? i.updatedAt ?? i.createdAt,
+            title: i.title.isNotEmpty ? i.title : 'an item',
+          ),
+      for (final c in reviewClaims)
+        if (c.turnoverStatus == TurnoverStatus.completed)
+          (
+            date: c.turnoverCompletedAt ?? c.updatedAt ?? c.createdAt,
+            title: c.itemTitle.isNotEmpty ? c.itemTitle : 'an item',
+          ),
+    ]..sort((a, b) => a.date.compareTo(b.date));
+
+    final updatedBadges = Map<String, EarnedBadgeRecord>.from(existingBadges);
+
+    if (reunionsHelped >= 1 && !updatedBadges.containsKey('first_return')) {
+      final first = sortedReturns.first;
+      updatedBadges['first_return'] = EarnedBadgeRecord(
+        id: 'first_return',
+        earnedAt: first.date,
+        earnedAction: 'you returned ${first.title} to its owner',
+      );
+    }
+    if (reunionsHelped >= 5 && !updatedBadges.containsKey('five_reunited')) {
+      final fifth = sortedReturns[4];
+      updatedBadges['five_reunited'] = EarnedBadgeRecord(
+        id: 'five_reunited',
+        earnedAt: fifth.date,
+        earnedAction: 'you returned ${fifth.title} (5th reunion)',
+      );
+    }
+    if (foundItems.length >= 3 && !updatedBadges.containsKey('community_helper')) {
+      final third = foundItems[2];
+      updatedBadges['community_helper'] = EarnedBadgeRecord(
+        id: 'community_helper',
+        earnedAt: third.createdAt,
+        earnedAction: 'you reported ${third.title} (3rd found report)',
+      );
+    }
+    if (completedTurnovers.isNotEmpty && !updatedBadges.containsKey('office_partner')) {
+      final firstTurn = completedTurnovers.first;
+      updatedBadges['office_partner'] = EarnedBadgeRecord(
+        id: 'office_partner',
+        earnedAt: firstTurn.date,
+        earnedAction:
+            'you completed a turnover of ${firstTurn.title} to the Lost & Found Office',
+      );
+    }
+
+    final persistedCount = existingUser?.reunionsHelped ?? 0;
+    final finalReunionsHelped = reunionsHelped > persistedCount ? reunionsHelped : persistedCount;
+
+    await _usersCollection.doc(userId).set({
+      'reunionsHelped': finalReunionsHelped,
+      'earnedBadges': updatedBadges.map((k, v) => MapEntry(k, v.toMap())),
+      'updatedAt': Timestamp.now(),
+    }, SetOptions(merge: true));
   }
 }

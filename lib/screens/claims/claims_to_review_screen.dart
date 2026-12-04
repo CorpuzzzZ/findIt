@@ -7,9 +7,9 @@ import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../../widgets/app_image.dart';
 import '../../widgets/return_record_preview.dart';
-import '../../widgets/serial_badge.dart';
 import '../../widgets/turnover_progress_card.dart';
 import 'claim_details_screen.dart';
 
@@ -79,7 +79,7 @@ class _ClaimsToReviewScreenState extends State<ClaimsToReviewScreen>
 
     if (user == null) {
       return Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: AdminTokens.canvas,
         appBar: AppBar(title: const Text('Claims to Review')),
         body: const Center(
           child: Text('Please log in to review claims.'),
@@ -88,7 +88,7 @@ class _ClaimsToReviewScreenState extends State<ClaimsToReviewScreen>
     }
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: AppBar(
         title: const Text(
           'Claims to Review',
@@ -323,10 +323,6 @@ class _ClaimsToReviewScreenState extends State<ClaimsToReviewScreen>
                             ),
                           ],
                         ),
-                        if (claim.itemSerialNumber != null && claim.itemSerialNumber!.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          SerialBadge(serialNumber: claim.itemSerialNumber, compact: true),
-                        ],
                         const SizedBox(height: 4),
                         Row(
                           children: [

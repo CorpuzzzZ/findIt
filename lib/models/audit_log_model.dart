@@ -62,6 +62,12 @@ class AuditLogModel {
     required this.createdAt,
   });
 
+  factory AuditLogModel.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    return AuditLogModel.fromMap(doc.data() ?? const {}, doc.id);
+  }
+
   factory AuditLogModel.fromMap(Map<String, dynamic> map, String documentId) {
     return AuditLogModel(
       id: documentId,

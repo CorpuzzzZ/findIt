@@ -47,6 +47,12 @@ class NotificationModel {
     required this.createdAt,
   });
 
+  factory NotificationModel.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    return NotificationModel.fromMap(doc.data() ?? const {}, doc.id);
+  }
+
   factory NotificationModel.fromMap(Map<String, dynamic> map, String documentId) {
     return NotificationModel(
       id: documentId,

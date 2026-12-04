@@ -10,7 +10,9 @@ import '../../services/storage_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import 'claim_details_screen.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/async_state_view.dart';
 import '../../widgets/serial_badge.dart';
 
 class SubmitClaimScreen extends StatefulWidget {
@@ -78,7 +80,7 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to pick photo: $e')),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to pick photo. Please try again.'))),
         );
       }
     }
@@ -184,7 +186,10 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to submit claim: $e'), backgroundColor: AppColors.danger),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallback: 'Unable to submit claim. Please try again.')),
+            backgroundColor: AppColors.danger,
+          ),
         );
       }
     } finally {
@@ -199,7 +204,7 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
     return PopScope(
       canPop: !_isSubmitting,
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: AdminTokens.canvas,
         appBar: AppBar(
           backgroundColor: AppColors.surfaceWhite,
           surfaceTintColor: Colors.transparent,
@@ -416,6 +421,7 @@ class _SubmitClaimScreenState extends State<SubmitClaimScreen> {
                 TextFormField(
                   controller: _contactController,
                   keyboardType: TextInputType.phone,
+                  validator: validateOptionalContact,
                   decoration: const InputDecoration(
                     hintText: 'e.g. +1 (555) 019-2834',
                     prefixIcon: Icon(Icons.phone_outlined, color: AppColors.inactiveGrey),

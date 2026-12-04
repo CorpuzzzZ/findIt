@@ -1,17 +1,23 @@
 import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:findit_app/models/claim_model.dart';
 import 'package:findit_app/models/item_model.dart';
 import 'package:findit_app/models/match_model.dart';
 import 'package:findit_app/models/message_model.dart';
+import 'package:findit_app/models/user_model.dart';
 import 'package:findit_app/providers/auth_provider.dart';
 import 'package:findit_app/screens/claims/claims_to_review_screen.dart';
 import 'package:findit_app/screens/claims/my_claims_screen.dart';
 import 'package:findit_app/screens/user/home_placeholder.dart';
+import 'package:findit_app/widgets/async_state_view.dart';
 import 'package:findit_app/widgets/claim_status_banner.dart';
 import 'package:findit_app/widgets/return_record_preview.dart';
+import 'package:findit_app/widgets/admin/admin_gamification.dart';
+import 'package:findit_app/widgets/admin/admin_tactile.dart';
 import 'package:findit_app/widgets/serial_badge.dart';
+import 'package:findit_app/widgets/user/user_gamification.dart';
 import 'package:findit_app/widgets/turnover_progress_card.dart';
 
 void main() {
@@ -985,6 +991,259 @@ void main() {
       final msgRt = MessageModel.fromMap(msg.toMap(), 'm1');
       expect(msgRt.relatedItemId, 'i2');
       expect(msgRt.relatedItemTitle, 'Wallet');
+    });
+
+    testWidgets('AdminGamificationStats, DailyQueueProgressCard, and AchievementBadgesGrid render cleanly at 390px', (tester) async {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final items = [
+        ItemModel(
+          id: 'i1',
+          type: ItemType.found,
+          title: 'Keys',
+          category: 'Keys',
+          description: 'Keys',
+          location: 'Library',
+          incidentDateTime: now,
+          status: ItemStatus.returned,
+          userId: 'u1',
+          createdAt: now.subtract(const Duration(days: 1)),
+        ),
+        ItemModel(
+          id: 'i2',
+          type: ItemType.found,
+          title: 'Jacket',
+          category: 'Clothing',
+          description: 'Jacket',
+          location: 'Gym',
+          incidentDateTime: now,
+          isHoldingOffice: true,
+          turnoverStatus: TurnoverStatus.requested,
+          turnoverRequestedAt: now.subtract(const Duration(hours: 2)),
+          userId: 'u2',
+          createdAt: now.subtract(const Duration(hours: 2)),
+        ),
+      ];
+      final claims = [
+        ClaimModel(
+          id: 'c1',
+          itemId: 'i1',
+          itemTitle: 'Keys',
+          finderUserId: 'u1',
+          claimantId: 'o1',
+          claimantName: 'Owner',
+          claimDescription: 'Mine',
+          status: ClaimStatus.verified,
+          returnedAt: now,
+          createdAt: now.subtract(const Duration(hours: 3)),
+        ),
+      ];
+
+      final stats = AdminGamificationStats.compute(
+        items: items,
+        claims: claims,
+        now: now,
+      );
+      expect(stats.clearedToday, 1);
+      expect(stats.pendingCount, 1);
+      expect(stats.totalToday, 2);
+      expect(stats.badges.firstWhere((b) => b.id == 'first_return').earned, isTrue);
+      expect(stats.badges.firstWhere((b) => b.id == 'ten_returns').earned, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    DailyQueueProgressCard(stats: stats),
+                    AchievementBadgesGrid(badges: stats.badges),
+                    AdminWaitingBadge(since: now.subtract(const Duration(hours: 2)), now: now),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text("Today's queue: 1 of 2 cleared"), findsOneWidget);
+      expect(find.text('First Return'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('UserFinderStats and FinderBadgesGrid render cleanly at 390px', (tester) async {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final ownItems = [
+        ItemModel(
+          id: 'f1',
+          type: ItemType.found,
+          title: 'Bottle',
+          category: 'Accessories',
+          description: 'Blue bottle',
+          location: 'Gym',
+          incidentDateTime: now,
+          status: ItemStatus.returned,
+          userId: 'u1',
+          createdAt: now,
+        ),
+        ItemModel(
+          id: 'f2',
+          type: ItemType.found,
+          title: 'Charger',
+          category: 'Electronics',
+          description: 'USB-C',
+          location: 'Library',
+          incidentDateTime: now,
+          turnoverStatus: TurnoverStatus.completed,
+          isHoldingOffice: true,
+          userId: 'u1',
+          createdAt: now,
+        ),
+      ];
+      final reviewClaims = [
+        ClaimModel(
+          id: 'c1',
+          itemId: 'f1',
+          itemTitle: 'Bottle',
+          finderUserId: 'u1',
+          claimantId: 'o1',
+          claimantName: 'Owner',
+          claimDescription: 'Mine',
+          status: ClaimStatus.verified,
+          returnedAt: now,
+          createdAt: now,
+        ),
+      ];
+
+      final stats = UserFinderStats.compute(
+        ownItems: ownItems,
+        reviewClaims: reviewClaims,
+      );
+      expect(stats.reunionsHelped, 1);
+      expect(stats.badges.firstWhere((b) => b.id == 'first_return').earned, isTrue);
+      expect(stats.badges.firstWhere((b) => b.id == 'office_partner').earned, isTrue);
+      expect(stats.badges.firstWhere((b) => b.id == 'five_reunited').earned, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: SingleChildScrollView(
+                child: FinderBadgesGrid(badges: stats.badges),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('First Return'), findsOneWidget);
+      expect(find.text('Office Partner'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Tap earned badge -> opens details with date and action
+      await tester.tap(find.text('First Return'));
+      await tester.pumpAndSettle();
+      expect(find.text('How to Earn'), findsOneWidget);
+      expect(find.textContaining('Earned on Dec 1, 2026'), findsOneWidget);
+      expect(find.textContaining('you returned Bottle to its owner'), findsOneWidget);
+
+      // Close sheet and tap locked badge -> opens details with progress
+      Navigator.of(tester.element(find.text('How to Earn'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('5 Items Reunited'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your Progress'), findsOneWidget);
+      expect(find.text('1 of 5 items reunited'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('UserModel and EarnedBadgeRecord round-trip gamification and fcmTokens fields', () {
+      final earnedDate = DateTime(2026, 11, 28, 14, 30);
+      final user = UserModel(
+        id: 'u_test_1',
+        firstName: 'Alex',
+        lastName: 'Finder',
+        email: 'alex@campus.edu',
+        role: UserRole.user,
+        isActive: true,
+        createdAt: DateTime(2026, 10, 1),
+        reunionsHelped: 2,
+        earnedBadges: {
+          'first_return': EarnedBadgeRecord(
+            id: 'first_return',
+            earnedAt: earnedDate,
+            earnedAction: 'you returned Brown Wallet to its owner',
+          ),
+        },
+        fcmTokens: const ['token_abc_123'],
+      );
+
+      final map = user.toMap();
+      final decoded = UserModel.fromMap(map, 'u_test_1');
+
+      expect(decoded.reunionsHelped, 2);
+      expect(decoded.fcmTokens, ['token_abc_123']);
+      expect(decoded.earnedBadges['first_return'], isNotNull);
+      expect(decoded.earnedBadges['first_return']!.earnedAt, earnedDate);
+      expect(
+        decoded.earnedBadges['first_return']!.earnedAction,
+        'you returned Brown Wallet to its owner',
+      );
+    });
+
+    test('UserFinderStats.compute uses persistedReunionsHelped and persistedBadges', () {
+      final stats = UserFinderStats.compute(
+        ownItems: const [],
+        reviewClaims: const [],
+        persistedReunionsHelped: 3,
+        persistedBadges: {
+          'first_return': EarnedBadgeRecord(
+            id: 'first_return',
+            earnedAt: DateTime(2026, 11, 20),
+            earnedAction: 'you returned Silver Keys to its owner',
+          ),
+        },
+      );
+
+      expect(stats.reunionsHelped, 3);
+      final firstReturn = stats.badges.firstWhere((b) => b.id == 'first_return');
+      expect(firstReturn.earned, isTrue);
+      expect(
+        firstReturn.earnedDetails,
+        'Earned on Nov 20, 2026 — you returned Silver Keys to its owner',
+      );
+      final fiveReunited = stats.badges.firstWhere((b) => b.id == 'five_reunited');
+      expect(fiveReunited.earned, isFalse);
+      expect(fiveReunited.currentProgress, 3);
+    });
+
+    test('friendlyErrorMessage never exposes raw exceptions and maps Firebase codes', () {
+      expect(
+        friendlyErrorMessage(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied')),
+        'You do not have permission to access or update this record.',
+      );
+      expect(
+        friendlyErrorMessage(FirebaseException(plugin: 'cloud_firestore', code: 'unavailable')),
+        'Unable to reach the server. Please check your internet connection and try again.',
+      );
+      expect(
+        friendlyErrorMessage(TimeoutException('raw timeout')),
+        'The request timed out. Please check your connection and try again.',
+      );
+      final generic = friendlyErrorMessage(Exception('SECRET_INTERNAL_STACK_TRACE'));
+      expect(generic.contains('SECRET_INTERNAL_STACK_TRACE'), isFalse);
+    });
+
+    test('validateOptionalContact accepts empty, valid email, or 7+ digit phone and rejects invalid input', () {
+      expect(validateOptionalContact(null), isNull);
+      expect(validateOptionalContact('   '), isNull);
+      expect(validateOptionalContact('finder@campus.edu'), isNull);
+      expect(validateOptionalContact('+1 (555) 019-2834'), isNull);
+      expect(validateOptionalContact('not-an-email@'), isNotNull);
+      expect(validateOptionalContact('123'), isNotNull);
+      expect(validateOptionalContact('abc'), isNotNull);
     });
   });
 }

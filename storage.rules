@@ -1,33 +1,65 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    
+
     function isAuthenticated() {
       return request.auth != null;
     }
-    
-    // Items photos
+
+    function isValidImageUpload() {
+      return request.resource.size < 10 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    // Item photos (public post photos)
     match /items/{userId}/{allPaths=**} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && request.auth.uid == userId;
+      allow write: if isAuthenticated() &&
+                      request.auth.uid == userId &&
+                      isValidImageUpload();
     }
 
-    // Claims proof photos
-    match /claims/{claimantId}/{allPaths=**} {
+    // Return & turnover evidence photos (uploaded by finder or office admin)
+    match /claims/{claimId}/return_evidence/{allPaths=**} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && request.auth.uid == claimantId;
+      allow write: if isAuthenticated() && isValidImageUpload();
     }
 
-    // Chat attachments
+    match /claims/{claimId}/turnover_evidence/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && isValidImageUpload();
+    }
+
+    // Claim proof photos (restricted to claimant, or finder/office via metadata)
+    match /claims/{claimantId}/{fileName} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == claimantId ||
+        resource.metadata['finderUserId'] == request.auth.uid ||
+        resource.metadata['isHoldingOffice'] == 'true'
+      );
+      allow write: if isAuthenticated() &&
+                      request.auth.uid == claimantId &&
+                      isValidImageUpload();
+    }
+
+    // Chat attachments (restricted to the two participants encoded in canonical chatId)
     match /chats/{chatId}/{senderId}/{allPaths=**} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && request.auth.uid == senderId;
+      allow read: if isAuthenticated() && (
+        request.auth.uid == senderId ||
+        chatId.matches('.*' + request.auth.uid + '.*') ||
+        resource.metadata['isReported'] == 'true'
+      );
+      allow write: if isAuthenticated() &&
+                      request.auth.uid == senderId &&
+                      isValidImageUpload();
     }
 
     // User profile avatars
     match /users/{userId}/{allPaths=**} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && request.auth.uid == userId;
+      allow write: if isAuthenticated() &&
+                      request.auth.uid == userId &&
+                      isValidImageUpload();
     }
   }
 }

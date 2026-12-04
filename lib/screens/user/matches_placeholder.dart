@@ -9,8 +9,10 @@ import '../../services/firestore_service.dart';
 import '../../services/matching_engine_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
+import '../../widgets/admin/admin_tactile.dart';
 import '../../widgets/app_image.dart';
-import '../../widgets/serial_badge.dart';
+import '../../widgets/async_state_view.dart';
 import '../claims/claim_details_screen.dart';
 import '../items/item_details_screen.dart';
 import '../matches/match_details_screen.dart';
@@ -59,7 +61,10 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error running engine: $e'), backgroundColor: AppColors.danger),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallback: 'Unable to scan for matches. Please try again.')),
+            backgroundColor: AppColors.danger,
+          ),
         );
       }
     } finally {
@@ -96,19 +101,22 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
       return const Center(child: Text('Please log in to view matches.'));
     }
 
-    return Column(
+    return Container(
+      color: AdminTokens.canvas,
+      child: Column(
       children: [
         // Three-segment selector: Possible matches | Ready to claim | My reports
         Container(
-          color: AppColors.surfaceWhite,
+          color: AdminTokens.surface,
           child: TabBar(
             controller: _tabController,
-            labelColor: AppColors.primary,
-            unselectedLabelColor: AppColors.inactiveGrey,
-            indicatorColor: AppColors.primary,
+            labelColor: AdminTokens.primary,
+            unselectedLabelColor: AdminTokens.textMuted,
+            indicatorColor: AdminTokens.primary,
             indicatorWeight: 2.5,
-            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-            unselectedLabelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            dividerColor: Colors.transparent,
+            labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            unselectedLabelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
             tabs: const [
               Tab(text: 'Possible matches'),
               Tab(text: 'Ready to claim'),
@@ -116,7 +124,7 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
             ],
           ),
         ),
-        const Divider(height: 1),
+        const Divider(height: 1, color: AdminTokens.border),
         Expanded(
           child: TabBarView(
             controller: _tabController,
@@ -128,6 +136,7 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
           ),
         ),
       ],
+    ),
     );
   }
 
@@ -243,7 +252,7 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
                         ),
                         const SizedBox(height: AppSpacing.xs),
                         const Text(
-                          'When community items match your reported category, keywords, location, or dates, they will automatically appear here.',
+                          "We're actively watching for matches. Your lost report stays strong — we'll notify you as soon as a matching found item is posted.",
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
                         ),
@@ -509,10 +518,6 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
                                               color: AppColors.textSecondary,
                                             ),
                                           ),
-                                          if (claim.itemSerialNumber != null && claim.itemSerialNumber!.isNotEmpty) ...[
-                                            const SizedBox(height: 4),
-                                            SerialBadge(serialNumber: claim.itemSerialNumber, compact: true),
-                                          ],
                                         ],
                                       ),
                                     ),
@@ -776,10 +781,6 @@ class _UserMatchesPlaceholderState extends State<UserMatchesPlaceholder>
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textHeading),
                                 ),
-                                if (item.isFound && (item.serialNumber?.isNotEmpty ?? false)) ...[
-                                  const SizedBox(height: 4),
-                                  SerialBadge(serialNumber: item.serialNumber, compact: true),
-                                ],
                                 const SizedBox(height: 2),
                                 Text(
                                   '${item.location} • ${dateFormat.format(item.incidentDateTime)}',
@@ -814,15 +815,18 @@ class _MatchCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return AdminTactile(
+      onTap: onTap,
+      child: Card(
       elevation: 0,
+      color: AdminTokens.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        side: BorderSide(color: AppColors.primary.withValues(alpha: 0.3), width: 1.2),
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: AdminTokens.primary.withValues(alpha: 0.3), width: 1.2),
       ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
           child: Column(
@@ -936,10 +940,6 @@ class _MatchCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 10, color: AppColors.inactiveGrey),
                           ),
-                          if (match.foundItemSerialNumber != null && match.foundItemSerialNumber!.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            SerialBadge(serialNumber: match.foundItemSerialNumber, compact: true),
-                          ],
                         ],
                       ),
                     ),
@@ -971,6 +971,7 @@ class _MatchCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }

@@ -1,4 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'badge_model.dart';
+export 'badge_model.dart';
 
 enum UserRole {
   user,
@@ -22,6 +24,9 @@ class UserModel {
   final UserRole role;
   final bool isActive;
   final String? photoUrl;
+  final int reunionsHelped;
+  final Map<String, EarnedBadgeRecord> earnedBadges;
+  final List<String> fcmTokens;
   final DateTime createdAt;
   final DateTime? lastLoginAt;
 
@@ -35,6 +40,9 @@ class UserModel {
     this.role = UserRole.user,
     this.isActive = true,
     this.photoUrl,
+    this.reunionsHelped = 0,
+    this.earnedBadges = const {},
+    this.fcmTokens = const [],
     required this.createdAt,
     this.lastLoginAt,
   });
@@ -54,7 +62,24 @@ class UserModel {
 
   bool get isAdmin => role == UserRole.admin;
 
+  factory UserModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
+    return UserModel.fromMap(doc.data() ?? const {}, doc.id);
+  }
+
   factory UserModel.fromMap(Map<String, dynamic> map, String documentId) {
+    final rawBadges = map['earnedBadges'] as Map<String, dynamic>?;
+    final parsedBadges = <String, EarnedBadgeRecord>{};
+    if (rawBadges != null) {
+      for (final entry in rawBadges.entries) {
+        if (entry.value is Map<String, dynamic>) {
+          parsedBadges[entry.key] = EarnedBadgeRecord.fromMap(
+            entry.value as Map<String, dynamic>,
+            entry.key,
+          );
+        }
+      }
+    }
+
     return UserModel(
       id: documentId,
       email: map['email'] as String? ?? '',
@@ -65,6 +90,13 @@ class UserModel {
       role: UserRole.fromString(map['role'] as String?),
       isActive: map['isActive'] as bool? ?? true,
       photoUrl: map['photoUrl'] as String?,
+      reunionsHelped: (map['reunionsHelped'] as num?)?.toInt() ?? 0,
+      earnedBadges: parsedBadges,
+      fcmTokens: (map['fcmTokens'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
       createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       lastLoginAt: (map['lastLoginAt'] as Timestamp?)?.toDate(),
     );
@@ -80,6 +112,9 @@ class UserModel {
       'role': role.toMap(),
       'isActive': isActive,
       'photoUrl': photoUrl,
+      'reunionsHelped': reunionsHelped,
+      'earnedBadges': earnedBadges.map((k, v) => MapEntry(k, v.toMap())),
+      'fcmTokens': fcmTokens,
       'createdAt': Timestamp.fromDate(createdAt),
       'lastLoginAt': lastLoginAt != null ? Timestamp.fromDate(lastLoginAt!) : null,
     };
@@ -95,6 +130,9 @@ class UserModel {
     UserRole? role,
     bool? isActive,
     String? photoUrl,
+    int? reunionsHelped,
+    Map<String, EarnedBadgeRecord>? earnedBadges,
+    List<String>? fcmTokens,
     DateTime? createdAt,
     DateTime? lastLoginAt,
   }) {
@@ -108,6 +146,9 @@ class UserModel {
       role: role ?? this.role,
       isActive: isActive ?? this.isActive,
       photoUrl: photoUrl ?? this.photoUrl,
+      reunionsHelped: reunionsHelped ?? this.reunionsHelped,
+      earnedBadges: earnedBadges ?? this.earnedBadges,
+      fcmTokens: fcmTokens ?? this.fcmTokens,
       createdAt: createdAt ?? this.createdAt,
       lastLoginAt: lastLoginAt ?? this.lastLoginAt,
     );

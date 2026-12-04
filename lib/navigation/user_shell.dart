@@ -2,15 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_navigation_provider.dart';
 import '../providers/auth_provider.dart';
-import '../services/firestore_service.dart';
-import '../theme/app_colors.dart';
-import '../theme/app_spacing.dart';
-import '../widgets/findit_app_bar.dart';
+import '../screens/chat/chat_list_screen.dart';
 import '../screens/user/home_placeholder.dart';
 import '../screens/user/matches_placeholder.dart';
 import '../screens/user/post_placeholder.dart';
-import '../screens/chat/chat_list_screen.dart';
 import '../screens/user/profile_placeholder.dart';
+import '../services/firestore_service.dart';
+import '../widgets/admin/admin_design_tokens.dart';
+import '../widgets/findit_app_bar.dart';
 
 class UserShell extends StatelessWidget {
   const UserShell({super.key});
@@ -30,7 +29,7 @@ class UserShell extends StatelessWidget {
     ];
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: const FindItAppBar(
         showBrandLogo: true,
         showAdminAvatar: false,
@@ -40,15 +39,11 @@ class UserShell extends StatelessWidget {
         children: pages,
       ),
       bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: AppColors.surfaceWhite,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06),
-              offset: const Offset(0, -2),
-              blurRadius: 10,
-            ),
-          ],
+        decoration: const BoxDecoration(
+          color: AdminTokens.surface,
+          border: Border(
+            top: BorderSide(color: AdminTokens.border, width: 1),
+          ),
         ),
         child: SafeArea(
           child: SizedBox(
@@ -78,24 +73,31 @@ class UserShell extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: AppColors.primary,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.primary.withValues(alpha: 0.35),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.add_rounded,
-                          color: AppColors.surfaceWhite,
-                          size: 28,
+                      AnimatedScale(
+                        scale: currentIndex == 2 ? 1.05 : 1.0,
+                        duration: AdminMotion.reduceMotion(context)
+                            ? Duration.zero
+                            : AdminMotion.pressDuration,
+                        curve: AdminMotion.easeOut,
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: AdminTokens.primary,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: AdminTokens.primary.withValues(alpha: 0.3),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.add_rounded,
+                            color: Colors.white,
+                            size: 26,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -103,8 +105,11 @@ class UserShell extends StatelessWidget {
                         'Post',
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: currentIndex == 2 ? FontWeight.w700 : FontWeight.w500,
-                          color: currentIndex == 2 ? AppColors.primary : AppColors.textSecondary,
+                          fontWeight:
+                              currentIndex == 2 ? FontWeight.w700 : FontWeight.w500,
+                          color: currentIndex == 2
+                              ? AdminTokens.primary
+                              : AdminTokens.textMuted,
                         ),
                       ),
                     ],
@@ -154,33 +159,44 @@ class UserShell extends StatelessWidget {
     int badgeCount = 0,
   }) {
     final navProvider = context.read<AppNavigationProvider>();
-    final color = isSelected ? AppColors.primary : AppColors.inactiveGrey;
+    final color = isSelected ? AdminTokens.primary : AdminTokens.textMuted;
 
     Widget iconWidget = Icon(
       isSelected ? activeIcon : icon,
       color: color,
-      size: 24,
+      size: 21,
     );
 
     if (badgeCount > 0) {
       iconWidget = Badge.count(
         count: badgeCount,
-        backgroundColor: AppColors.primary,
+        backgroundColor: AdminTokens.primary,
         child: iconWidget,
       );
     }
 
     return InkWell(
       onTap: () => navProvider.setUserTabIndex(index),
-      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            iconWidget,
-            const SizedBox(height: 3),
+            AnimatedContainer(
+              duration: AdminMotion.reduceMotion(context)
+                  ? Duration.zero
+                  : AdminMotion.pressDuration,
+              curve: AdminMotion.easeOut,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              decoration: BoxDecoration(
+                color: isSelected ? AdminTokens.primaryTint : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: iconWidget,
+            ),
+            const SizedBox(height: 2),
             Text(
               label,
               style: TextStyle(

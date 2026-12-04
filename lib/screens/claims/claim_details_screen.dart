@@ -13,7 +13,11 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../chat/chat_screen.dart';
 import '../items/item_details_screen.dart';
+import '../../widgets/admin/admin_celebration_overlay.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/async_state_view.dart';
+import '../../widgets/claim_status_banner.dart';
 import '../../widgets/serial_badge.dart';
 import '../../widgets/turnover_progress_card.dart';
 
@@ -89,7 +93,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to open chat: $e')),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to open chat. Please try again.'))),
       );
     }
   }
@@ -235,17 +239,26 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
         }
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Claim approved and verified! Handover coordinates sent.'),
-              backgroundColor: AppColors.success,
-            ),
-          );
+          if (user?.isAdmin ?? false) {
+            AdminCelebrationFeedback.show(
+              context,
+              title: 'Claim Verified!',
+              subtitle: 'Handover coordinates sent to ${claim.claimantName}.',
+              color: AdminTokens.success,
+            );
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Claim approved and verified! Handover coordinates sent.'),
+                backgroundColor: AppColors.success,
+              ),
+            );
+          }
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error approving claim: $e'), backgroundColor: AppColors.danger),
+            SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error approving claim. Please try again.')), backgroundColor: AppColors.danger),
           );
         }
       } finally {
@@ -338,7 +351,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error rejecting claim: $e'), backgroundColor: AppColors.danger),
+            SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error rejecting claim. Please try again.')), backgroundColor: AppColors.danger),
           );
         }
       } finally {
@@ -366,7 +379,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to select photo: $e'), backgroundColor: AppColors.danger),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to select photo. Please try again.')), backgroundColor: AppColors.danger),
       );
     }
   }
@@ -419,17 +432,18 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
           _returnEvidenceFile = null;
           _returnEvidenceBytes = null;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Item marked as Returned and case closed.'),
-            backgroundColor: AppColors.success,
-          ),
+        AdminCelebrationFeedback.show(
+          context,
+          title: 'Item Reunited!',
+          subtitle: '"${claim.itemTitle}" has been returned to ${claim.claimantName}.',
+          color: AdminTokens.success,
+          icon: Icons.celebration_rounded,
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error marking as returned: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error marking as returned. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -627,7 +641,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error updating handover: $e'), backgroundColor: AppColors.danger),
+            SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error updating handover. Please try again.')), backgroundColor: AppColors.danger),
           );
         }
       } finally {
@@ -651,7 +665,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -676,7 +690,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to select photo: $e'), backgroundColor: AppColors.danger),
+        SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Failed to select photo. Please try again.')), backgroundColor: AppColors.danger),
       );
     }
   }
@@ -724,7 +738,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error requesting turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error requesting turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -747,7 +761,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error accepting turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error accepting turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -767,7 +781,7 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error declining turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error declining turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -796,17 +810,17 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
           _turnoverEvidenceFile = null;
           _turnoverEvidenceBytes = null;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Turnover completed! Custody has passed to the Lost & Found Office.'),
-            backgroundColor: AppColors.success,
-          ),
+        AdminCelebrationFeedback.show(
+          context,
+          title: 'Turnover Completed!',
+          subtitle: 'Custody has passed to the Lost & Found Office.',
+          color: AdminTokens.teal,
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error completing turnover: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Error completing turnover. Please try again.')), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -824,6 +838,17 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
       stream: _firestoreService.streamClaimById(widget.claimId),
       initialData: widget.initialClaim,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Scaffold(
+            backgroundColor: AppColors.background,
+            appBar: AppBar(title: const Text('Claim Details')),
+            body: AsyncErrorState(
+              title: 'Unable to load claim details',
+              message: friendlyErrorMessage(snapshot.error),
+              onRetry: () => setState(() {}),
+            ),
+          );
+        }
         final claim = snapshot.data;
 
         if (snapshot.connectionState == ConnectionState.waiting && claim == null) {
@@ -938,6 +963,13 @@ class _ClaimDetailsScreenState extends State<ClaimDetailsScreen> {
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+
+                ClaimStatusBanner(
+                  claim: claim,
+                  showJourneySteps: true,
+                  tappable: false,
                 ),
                 const SizedBox(height: AppSpacing.md),
 

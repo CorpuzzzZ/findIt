@@ -50,6 +50,10 @@ class MatchModel {
   String get scoreLabel => '$confidenceScore% match';
   String get confidenceLabel => '$scoreLabel • Possible match';
 
+  factory MatchModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
+    return MatchModel.fromMap(doc.data() ?? const {}, doc.id);
+  }
+
   factory MatchModel.fromMap(Map<String, dynamic> map, String docId) {
     return MatchModel(
       id: docId,

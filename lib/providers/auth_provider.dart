@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/user_model.dart';
 import '../services/auth_service.dart';
+import '../services/push_notification_service.dart';
 
 enum AuthStatus {
   uninitialized,
@@ -57,6 +58,7 @@ class AuthProvider extends ChangeNotifier {
               }
               _currentUser = profile;
               _status = AuthStatus.authenticated;
+              PushNotificationService.instance.registerForUser(profile.id);
             } else {
               _status = AuthStatus.unauthenticated;
               _currentUser = null;
@@ -202,7 +204,9 @@ class AuthProvider extends ChangeNotifier {
 
   // Sign Out
   Future<void> signOut() async {
+    final uid = _currentUser?.id;
     _userProfileSubscription?.cancel();
+    await PushNotificationService.instance.unregisterForUser(uid);
     _userProfileSubscription = null;
     await _authService.signOut();
     _currentUser = null;

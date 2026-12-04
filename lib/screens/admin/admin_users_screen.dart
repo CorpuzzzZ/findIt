@@ -7,6 +7,9 @@ import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
+import '../../widgets/admin/admin_tactile.dart';
+import '../../widgets/async_state_view.dart';
 
 class AdminUsersPage extends StatelessWidget {
   const AdminUsersPage({super.key});
@@ -90,13 +93,15 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        // Search bar & filter row
-        Container(
-          color: AppColors.surfaceWhite,
-          padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.sm),
-          child: Column(
+    return Container(
+      color: AdminTokens.canvas,
+      child: Column(
+        children: [
+          // Search bar & filter row
+          Container(
+            color: AdminTokens.surface,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
             children: [
               // Search field
               TextField(
@@ -200,6 +205,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           ),
         ),
       ],
+    ),
     );
   }
 
@@ -253,7 +259,7 @@ class _UserListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return AdminTactile(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -438,6 +444,7 @@ class _UserDetailSheetState extends State<_UserDetailSheet> {
         );
       }
 
+      if (!mounted) return;
       setState(() {
         _user = _user.copyWith(isActive: newStatus);
         _isTogglingStatus = false;
@@ -446,8 +453,9 @@ class _UserDetailSheetState extends State<_UserDetailSheet> {
           ? '${_user.fullName} has been activated.'
           : '${_user.fullName} has been deactivated.');
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isTogglingStatus = false);
-      _showSnackBar('Failed to update status: $e');
+      _showSnackBar(friendlyErrorMessage(e, fallback: 'Unable to update user status. Please try again.'));
     }
   }
 
@@ -485,6 +493,7 @@ class _UserDetailSheetState extends State<_UserDetailSheet> {
         );
       }
 
+      if (!mounted) return;
       setState(() {
         _user = _user.copyWith(role: newRole);
         _isChangingRole = false;
@@ -493,8 +502,9 @@ class _UserDetailSheetState extends State<_UserDetailSheet> {
           ? '${_user.fullName} is now an Admin.'
           : '${_user.fullName} is now a standard User.');
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isChangingRole = false);
-      _showSnackBar('Failed to change role: $e');
+      _showSnackBar(friendlyErrorMessage(e, fallback: 'Unable to change user role. Please try again.'));
     }
   }
 

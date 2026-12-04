@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/notification_model.dart';
-import '../../models/match_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
+import '../../services/notification_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
+import '../../widgets/async_state_view.dart';
 import '../claims/claim_details_screen.dart';
 import '../claims/claims_to_review_screen.dart';
 import '../matches/match_details_screen.dart';
@@ -62,9 +63,8 @@ class NotificationsScreen extends StatelessWidget {
       case NotificationType.match:
         if (refId.contains('_')) {
           try {
-            final doc = await FirebaseFirestore.instance.collection('matches').doc(refId).get();
-            if (doc.exists && doc.data() != null && context.mounted) {
-              final match = MatchModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
+            final match = await NotificationService().getMatchById(refId);
+            if (match != null && context.mounted) {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => MatchDetailsScreen(match: match)),
               );
@@ -115,7 +115,7 @@ class NotificationsScreen extends StatelessWidget {
     final currentUser = context.watch<AuthProvider>().currentUser;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AdminTokens.canvas,
       appBar: AppBar(
         title: const Text('Notifications'),
         leading: IconButton(
@@ -142,6 +142,15 @@ class NotificationsScreen extends StatelessWidget {
           : StreamBuilder<List<NotificationModel>>(
               stream: _service.streamUserNotifications(currentUser.id),
               builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return AsyncErrorState(
+                    title: 'Unable to load notifications',
+                    message: friendlyErrorMessage(snapshot.error),
+                    onRetry: () => Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                    ),
+                  );
+                }
                 if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }

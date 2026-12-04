@@ -2,19 +2,21 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../models/item_model.dart';
 import '../../models/match_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/app_navigation_provider.dart';
+import '../../repositories/auth_repository.dart';
 import '../../services/firestore_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/matching_engine_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/admin/admin_design_tokens.dart';
 import '../../widgets/app_image.dart';
+import '../../widgets/async_state_view.dart';
 
 class PostItemScreen extends StatefulWidget {
   final ItemType initialType;
@@ -163,7 +165,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to pick photo: $e')),
+          SnackBar(content: Text(friendlyErrorMessage(e, fallback: 'Unable to pick photo. Please try again.'))),
         );
       }
     }
@@ -226,9 +228,12 @@ class _PostItemScreenState extends State<PostItemScreen> {
 
     final authProvider = context.read<AuthProvider>();
     final user = authProvider.currentUser;
-    final fbUser = FirebaseAuth.instance.currentUser;
+    final authRepo = AuthRepository();
+    final fbUid = authRepo.currentUserId;
+    final fbEmail = authRepo.currentUserEmail;
+    final fbDisplayName = authRepo.currentUserDisplayName;
 
-    if (user == null && fbUser == null) {
+    if (user == null && fbUid == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please log in to report an item.'),
@@ -238,9 +243,9 @@ class _PostItemScreenState extends State<PostItemScreen> {
       return;
     }
 
-    final userId = user?.id ?? fbUser!.uid;
-    final userName = user?.fullName ?? fbUser?.displayName ?? fbUser?.email?.split('@').first ?? 'Community User';
-    final userEmail = user?.email ?? fbUser?.email ?? '';
+    final userId = user?.id ?? fbUid!;
+    final userName = user?.fullName ?? fbDisplayName ?? fbEmail?.split('@').first ?? 'Community User';
+    final userEmail = user?.email ?? fbEmail ?? '';
 
     setState(() {
       _isSubmitting = true;
@@ -495,7 +500,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to submit report: $e'),
+            content: Text(friendlyErrorMessage(e, fallback: 'Unable to submit report. Please try again.')),
             backgroundColor: AppColors.danger,
             duration: const Duration(seconds: 5),
           ),
@@ -526,7 +531,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
     return PopScope(
       canPop: !_isSubmitting,
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: AdminTokens.canvas,
         appBar: AppBar(
           backgroundColor: AppColors.surfaceWhite,
           surfaceTintColor: Colors.transparent,
@@ -1013,6 +1018,7 @@ class _PostItemScreenState extends State<PostItemScreen> {
                 ),
                 TextFormField(
                   controller: _contactDetailsController,
+                  validator: validateOptionalContact,
                   decoration: const InputDecoration(
                     hintText: 'e.g. Mobile number or alternate email',
                     prefixIcon: Icon(Icons.phone_outlined, color: AppColors.inactiveGrey),
